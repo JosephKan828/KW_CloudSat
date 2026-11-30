@@ -1,0 +1,3 @@
+# Rows: output modes 1,2; columns: inputs; per K of q=(Lv/Cp)*Q500, with other humidity levels fixed
+5.232264133561476127e-01
+7.549704181308459106e+00

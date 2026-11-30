@@ -1,0 +1,12 @@
+{
+  "reference_commit": "0b1388d3afa19848a6f95b87707850f95647ab12",
+  "historical_dir": "/home/b11209013/KW_CloudSat/Files/Composites/k=1~13/historical",
+  "current_dir": "/home/b11209013/KW_CloudSat/Files/Composites/k=1~13/unsmoothed",
+  "longitude_window": [
+    -50,
+    50
+  ],
+  "jacobians": "Current event_selected matrices, identical to historical Git matrices; no refitting",
+  "plotting": "Historical/new panels share color scales; no smoothing",
+  "snapshot": "Before the 10-degree longitude smoothing update"
+}

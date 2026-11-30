@@ -1,0 +1,3 @@
+per K of q=(Lv/Cp)*Q500, with other humidity levels fixed
+Heating reconstruction: G_J_stack @ coefficient / rho, in K/day.
+Means/scales affect regression fitting only; exported Jacobians use native input units.

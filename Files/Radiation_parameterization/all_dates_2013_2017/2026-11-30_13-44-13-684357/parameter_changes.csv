@@ -1,0 +1,13 @@
+parameter,previous,modified,difference,reference_file
+beta1_LW,0.84807,0.5322078753320483,-0.3158621246679517,/home/b11209013/Kuang-python/src/Configuration/Params.py
+beta2_LW,2.5002,7.488048428252918,4.987848428252917,/home/b11209013/Kuang-python/src/Configuration/Params.py
+alpha11_LW,0.0335,0.03481683332118675,0.0013168333211867472,/home/b11209013/Kuang-python/src/Configuration/Params.py
+alpha12_LW,-0.0414,-0.04851480877657913,-0.007114808776579128,/home/b11209013/Kuang-python/src/Configuration/Params.py
+alpha21_LW,0.0455,0.043112467405647496,-0.0023875325943525025,/home/b11209013/Kuang-python/src/Configuration/Params.py
+alpha22_LW,-0.0291,-0.030743599111483298,-0.0016435991114832973,/home/b11209013/Kuang-python/src/Configuration/Params.py
+beta1_SW,0.767915,3.0829129904328014,2.3149979904328015,/home/b11209013/Kuang-python/src/Configuration/Params.py
+beta2_SW,-1.2814,-4.412812209104196,-3.131412209104196,/home/b11209013/Kuang-python/src/Configuration/Params.py
+alpha11_SW,0.013,0.017546051881579285,0.004546051881579286,/home/b11209013/Kuang-python/src/Configuration/Params.py
+alpha12_SW,-0.00508,-0.0017375177742338635,0.0033424822257661366,/home/b11209013/Kuang-python/src/Configuration/Params.py
+alpha21_SW,-0.0371,-0.052470181260137715,-0.015370181260137714,/home/b11209013/Kuang-python/src/Configuration/Params.py
+alpha22_SW,0.0378,0.05614730787354251,0.01834730787354251,/home/b11209013/Kuang-python/src/Configuration/Params.py

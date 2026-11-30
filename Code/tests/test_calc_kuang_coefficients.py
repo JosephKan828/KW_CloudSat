@@ -26,7 +26,7 @@ class CoefficientTests(unittest.TestCase):
         generator = np.random.default_rng(8)
         self.jacobians = {}
         for predictor in ("w", "Q"):
-            directory = self.root / "Jacobians" / predictor / "k=1~13"
+            directory = self.root / "Jacobians" / predictor / "event_selected" / "k=1~13"
             directory.mkdir(parents=True)
             np.savetxt(directory / "plev.txt", self.plev)
             for radiation in ("LW", "SW"):
@@ -59,18 +59,18 @@ class CoefficientTests(unittest.TestCase):
         for index in (6, 8, 10, 11):
             exec("".join(notebook["cells"][index]["source"]), reference)
         for radiation in ("LW", "SW"):
-            actual = np.loadtxt(self.root / "coefficients" / "w" / "k=1~13"
+            actual = np.loadtxt(self.root / "coefficients" / "w" / "event_selected" / "k=1~13"
                                 / f"{radiation}_coefficients.txt", ndmin=2)
             np.testing.assert_allclose(actual, reference[f"{radiation.lower()}_coeff"],
                                        rtol=1e-13, atol=1e-13)
         for predictor in ("w", "Q"):
-            for extension in ("png", "pdf"):
-                image = self.root / "figures" / predictor / "k=1~13" / f"verification.{extension}"
-                self.assertGreater(image.stat().st_size, 0)
+            image = self.root / "figures" / predictor / "event_selected" / "k=1~13" / "verification.png"
+            self.assertGreater(image.stat().st_size, 0)
+        self.assertFalse(any((self.root / "figures").rglob("*.pdf")))
 
     def test_humidity_uses_500_hpa_model_kelvin_scaling_and_saves_native_units(self):
         result = self.run_analysis(predictors=("Q",))
-        directory = self.root / "coefficients" / "Q" / "k=1~13"
+        directory = self.root / "coefficients" / "Q" / "event_selected" / "k=1~13"
         with np.load(directory / "mode_profiles.npz") as profiles:
             self.assertEqual(profiles["input_ERA5"].shape, (15, 1))
             self.assertEqual(np.count_nonzero(profiles["input_ERA5"]), 1)
@@ -94,7 +94,7 @@ class CoefficientTests(unittest.TestCase):
 
     def test_humidity_plot_amplitude_does_not_change_the_coefficients(self):
         self.run_analysis(predictors=("Q",), humidity_plot_amplitude_K=1.0)
-        path = self.root / "coefficients" / "Q" / "k=1~13" / "LW_coefficients.txt"
+        path = self.root / "coefficients" / "Q" / "event_selected" / "k=1~13" / "LW_coefficients.txt"
         first = np.loadtxt(path)
         self.run_analysis(predictors=("Q",), humidity_plot_amplitude_K=2.0)
         np.testing.assert_array_equal(np.loadtxt(path), first)
@@ -104,12 +104,12 @@ class CoefficientTests(unittest.TestCase):
         original = {}
         for predictor in ("w", "Q"):
             for radiation in ("LW", "SW"):
-                path = self.root / "coefficients" / predictor / "k=1~13" / f"{radiation}_coefficients.txt"
+                path = self.root / "coefficients" / predictor / "event_selected" / "k=1~13" / f"{radiation}_coefficients.txt"
                 original[predictor, radiation] = np.loadtxt(path, ndmin=2)
         self.run_analysis(latent_heat=2 * first["latent_heat"])
         for predictor in ("w", "Q"):
             for radiation in ("LW", "SW"):
-                path = self.root / "coefficients" / predictor / "k=1~13" / f"{radiation}_coefficients.txt"
+                path = self.root / "coefficients" / predictor / "event_selected" / "k=1~13" / f"{radiation}_coefficients.txt"
                 expected = original[predictor, radiation] * (0.5 if predictor == "Q" else 1.0)
                 np.testing.assert_allclose(np.loadtxt(path, ndmin=2), expected)
 
@@ -118,11 +118,11 @@ class CoefficientTests(unittest.TestCase):
             self.run_analysis(latent_heat=0)
 
     def test_zero_response_has_zero_coefficients_and_undefined_relative_error(self):
-        directory = self.root / "Jacobians" / "w" / "k=1~13"
+        directory = self.root / "Jacobians" / "w" / "event_selected" / "k=1~13"
         for radiation in ("LW", "SW"):
             np.savetxt(directory / f"Jacob_{radiation}.txt", np.zeros((15, 15)))
         self.run_analysis(predictors=("w",))
-        output = self.root / "coefficients" / "w" / "k=1~13"
+        output = self.root / "coefficients" / "w" / "event_selected" / "k=1~13"
         np.testing.assert_array_equal(np.loadtxt(output / "LW_coefficients.txt"), np.zeros((2, 2)))
         with (output / "projection_errors.csv").open() as stream:
             errors = list(csv.DictReader(stream))
@@ -132,12 +132,12 @@ class CoefficientTests(unittest.TestCase):
     def test_humidity_requires_the_requested_500_hpa_level(self):
         altered = self.plev.copy()
         altered[6] = 50100
-        np.savetxt(self.root / "Jacobians" / "Q" / "k=1~13" / "plev.txt", altered)
+        np.savetxt(self.root / "Jacobians" / "Q" / "event_selected" / "k=1~13" / "plev.txt", altered)
         with self.assertRaisesRegex(ValueError, "exactly one 500-hPa input level"):
             self.run_analysis(predictors=("Q",))
 
     def test_unsorted_pressure_levels_are_rejected(self):
-        np.savetxt(self.root / "Jacobians" / "w" / "k=1~13" / "plev.txt", self.plev[::-1])
+        np.savetxt(self.root / "Jacobians" / "w" / "event_selected" / "k=1~13" / "plev.txt", self.plev[::-1])
         with self.assertRaisesRegex(ValueError, "strictly increasing"):
             self.run_analysis(predictors=("w",))
 

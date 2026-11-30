@@ -34,6 +34,7 @@ from matplotlib import pyplot as plt
 project_dir = Path(__file__).resolve().parents[1]
 k_min, k_max = 1, 13
 band_name = f"k={k_min}~{k_max}"
+approach_name = "event_selected"
 predictors = ("w", "Q")
 jacobian_root = project_dir / "Files" / "Jacobian"
 output_root = project_dir / "Files" / "Kuang_coefficients"
@@ -82,9 +83,9 @@ G_J_stack = G_stack * (Gamma_d - Gamma_T)
 # ====================================================
 
 for predictor in predictors:
-    jacobian_dir = jacobian_root / predictor / band_name
-    output_dir = output_root / predictor / band_name
-    figure_dir = figure_root / predictor / band_name
+    jacobian_dir = jacobian_root / predictor / approach_name / band_name
+    output_dir = output_root / predictor / approach_name / band_name
+    figure_dir = figure_root / predictor / approach_name / band_name
     plev = np.loadtxt(jacobian_dir / "plev.txt", ndmin=1)
     if plev.size < 2 or not np.isfinite(plev).all() or not np.all(np.diff(plev) > 0):
         raise ValueError(f"{predictor}: pressure levels must be finite and strictly increasing.")
@@ -207,8 +208,7 @@ for predictor in predictors:
         axes[0, 0].legend()
         fig.suptitle(f"{plot_title} ({band_name})")
         fig.tight_layout()
-        for extension in ("png", "pdf"):
-            fig.savefig(figure_dir / f"verification.{extension}", dpi=300, bbox_inches="tight")
+        fig.savefig(figure_dir / "verification.png", dpi=300, bbox_inches="tight")
         plt.close(fig)
 
     print(f"Saved {predictor} coefficients to {output_dir}")

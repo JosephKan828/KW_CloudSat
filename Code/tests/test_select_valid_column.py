@@ -50,12 +50,41 @@ class CoordinateTests(unittest.TestCase):
         self.assertEqual(result["rmse"], 0.0)
         self.assertEqual(result["bias"], 0.0)
 
+    def test_smoothing_uses_degrees_and_wraps_at_the_longitude_boundary(self):
+        for spacing, cells in ((.25, 40), (.5, 20)):
+            impulse = np.zeros((1, int(360 / spacing)))
+            impulse[0, 0] = 1.
+            result = self.functions["smooth_composite"](impulse, spacing, 10.)
+            self.assertEqual(np.count_nonzero(result), cells)
+            np.testing.assert_allclose(result[result > 0], 1. / cells)
+            self.assertAlmostEqual(result.sum(), 1.)
+            self.assertGreater(result[0, -1], 0.)
+
+    def test_smoothing_ignores_missing_values_and_preserves_level_means(self):
+        values = np.ones((2, 1440)) * np.array([[2.], [-3.]])
+        values[:, 100:180] = np.nan
+        result = self.functions["smooth_composite"](values, .25, 10.)
+        self.assertTrue(np.isnan(result[:, 140]).all())
+        np.testing.assert_allclose(result[:, 100], [2., -3.])
+        np.testing.assert_allclose(result[:, 300], [2., -3.])
+        np.testing.assert_array_equal(self.functions["smooth_composite"](values, .25, 0.), values)
+
+    def test_smoothing_predictor_profiles_matches_smoothing_linear_predictions(self):
+        generator = np.random.default_rng(19)
+        profiles = generator.normal(size=(3, 1440))
+        jacobian = generator.normal(size=(3, 3))
+        smooth = self.functions["smooth_composite"]
+        np.testing.assert_allclose(jacobian @ smooth(profiles, .25, 10.),
+                                   smooth(jacobian @ profiles, .25, 10.), atol=1e-14)
+
 
 class WorkflowTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+        self.composites = self.root / "Composites" / "k=1~13"
+        self.composites.mkdir(parents=True)
         self.n_time, self.n_level, self.n_lat, self.n_lon = 8, 3, 3, 32
         self.pressure = np.array([10000.0, 50000.0, 100000.0])
         self.rows = np.array([[1, 0], [3, 3], [6, 7]])
@@ -116,24 +145,27 @@ class WorkflowTests(unittest.TestCase):
             ("SW_composite", self.true_sw @ w_composite), ("plev", self.pressure),
             ("Q_composite", generator.normal(size=(3, 32)) * 0.001),
         ):
-            np.savetxt(self.root / f"{name}.txt", values)
+            np.savetxt(self.composites / f"{name}.txt", values)
 
-    def run_analysis(self):
+    def run_analysis(self, **settings):
         setup, analysis = SCRIPT.read_text().split(
             "# 3. Read event indices and map them to the physical data grids\n", 1)
         namespace = {"__file__": str(SCRIPT)}
         exec(compile(setup, str(SCRIPT), "exec"), namespace)
         namespace.update(event_file=self.root / "events.csv", olr_file=self.root / "olr.nc",
                          w_file=self.root / "w.nc", heating_file=self.root / "heating.nc",
-                         humidity_file=self.root / "Q.nc", composite_dir=self.root,
+                         humidity_file=self.root / "Q.nc", composite_dir=self.composites,
                          output_root=self.root / "output", figure_root=self.root / "figures",
                          event_start=np.datetime64("2006-01-01", "D"),
                          event_end=np.datetime64("2006-01-08", "D"))
+        namespace.update(settings)
         with contextlib.redirect_stdout(io.StringIO()):
             exec(compile(analysis, str(SCRIPT), "exec"), namespace)
         return namespace
 
     def test_end_to_end_matches_notebook_regression_and_writes_all_figures(self):
+        for name in ("LW_composite", "SW_composite", "w_composite", "Q_composite", "plev"):
+            (self.composites / f"{name}.txt").unlink()
         result = self.run_analysis()
         centered = []
         for data in (self.w, self.q, self.lw, self.sw):
@@ -141,16 +173,25 @@ class WorkflowTests(unittest.TestCase):
             samples = [np.roll(anomaly[time], 16 - lon * 4, axis=-1)
                        for time, lon in self.rows]
             centered.append(np.asarray(samples).transpose(1, 3, 0, 2))
+        for name, values in zip(("w", "Q", "LW", "SW"), centered):
+            path = self.composites / f"{name}_composite.txt"
+            np.testing.assert_allclose(np.loadtxt(path),
+                                       np.nanmean(values, axis=(2, 3), dtype=np.float64),
+                                       rtol=2e-5, atol=2e-6)
+            self.assertIn("3 events", path.read_text())
+            self.assertIn("zero at index 16", path.read_text())
+            self.assertIn("Longitude smoothing: 10 degrees", path.read_text())
+        np.testing.assert_array_equal(np.loadtxt(self.composites / "plev.txt"), self.pressure)
         for predictor_name, predictor in zip(("w", "Q"), centered[:2]):
             mask = np.all(np.isfinite(predictor) & np.isfinite(centered[2])
                           & np.isfinite(centered[3]), axis=0)
-            directory = self.root / "output" / predictor_name / "k=1~13"
+            directory = self.root / "output" / predictor_name / "event_selected" / "k=1~13"
             for name, heating in zip(("LW", "SW"), centered[2:]):
                 model = Ridge(alpha=1, solver="svd").fit(predictor[:, mask].T,
                                                         heating[:, mask].T)
                 actual = np.loadtxt(directory / f"Jacob_{name}.txt")
                 np.testing.assert_allclose(actual, model.coef_, atol=2e-5, rtol=2e-5)
-                composite = np.loadtxt(self.root / f"{predictor_name}_composite.txt")
+                composite = np.loadtxt(self.composites / f"{predictor_name}_composite.txt")
                 prediction = np.loadtxt(directory / f"{name}_prediction.txt")
                 np.testing.assert_allclose(prediction, actual @ composite)
             fit_info = (directory / "fit_info.txt").read_text()
@@ -159,20 +200,28 @@ class WorkflowTests(unittest.TestCase):
                 self.assertIn("Units: kg kg**-1", fit_info)
         np.testing.assert_array_equal(result["w_time_idx"], self.rows[:, 0])
         np.testing.assert_array_equal(result["w_lon_idx"], self.rows[:, 1] * 4)
-        with (self.root / "output" / "w" / "k=1~13" / "event_grid_mapping.csv").open() as stream:
+        with (self.root / "output" / "w" / "event_selected" / "k=1~13" / "event_grid_mapping.csv").open() as stream:
             mappings = list(csv.DictReader(stream))
         self.assertEqual(mappings[1]["olr_lon_idx"], "3")
         self.assertEqual(mappings[1]["era5_lon_idx"], "12")
         self.assertEqual(mappings[1]["date"], "2006-01-04")
         for predictor_name in ("w", "Q"):
             for stem in ("Longwave", "Shortwave", "LW_SW_prediction_scatter", "Jacobian"):
-                for extension in ("png", "pdf"):
-                    image = self.root / "figures" / predictor_name / "k=1~13" / f"{stem}.{extension}"
-                    self.assertGreater(image.stat().st_size, 0)
-            self.assertTrue((self.root / "output" / predictor_name / "k=1~13"
+                image = self.root / "figures" / predictor_name / "event_selected" / "k=1~13" / f"{stem}.png"
+                self.assertGreater(image.stat().st_size, 0)
+            self.assertTrue((self.root / "output" / predictor_name / "event_selected" / "k=1~13"
                              / "verification_metrics.csv").exists())
+        self.assertFalse(any((self.root / "figures").rglob("*.pdf")))
         self.assertIn("humidity", result["fig"].axes[0].get_xlabel())
         self.assertIn("kg kg", result["fig"].axes[-1].get_xlabel())
+
+    def test_existing_composites_are_reused_when_generation_is_disabled(self):
+        paths = [self.composites / f"{name}.txt"
+                 for name in ("LW_composite", "SW_composite", "w_composite", "Q_composite", "plev")]
+        original = {path: path.read_bytes() for path in paths}
+        self.run_analysis(generate_composites=False)
+        for path, content in original.items():
+            self.assertEqual(path.read_bytes(), content)
 
     def test_missing_target_date_is_rejected_before_fitting(self):
         with nc.Dataset(self.root / "heating.nc", "a") as dataset:

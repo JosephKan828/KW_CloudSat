@@ -27,8 +27,8 @@ from matplotlib import pyplot as plt
 
 project_dir = Path(__file__).resolve().parents[1]
 olr_data_path = Path("/work/DATA/Satellite/OLR/olr_anomaly.nc")
-events_dir = project_dir / "Files" / "KW_events_netcdf4"
-figures_dir = project_dir / "Figure" / "KW_olr_netcdf4"
+events_dir = project_dir / "Files" / "KW_events"
+figures_dir = project_dir / "Figure" / "KW_olr"
 
 start_date = datetime(2006, 1, 1)
 end_date = datetime(2017, 12, 31)  # Include this entire day.

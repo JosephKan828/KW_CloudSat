@@ -1,0 +1,5 @@
+predictor,composite_version,prediction_color_limit
+w,historical,0.30000000000000004
+w,current,0.30000000000000004
+Q,historical,0.2
+Q,current,0.25

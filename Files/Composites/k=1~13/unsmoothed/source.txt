@@ -1,0 +1,2 @@
+Verbatim composite files saved before the 10-degree longitude smoothing update.
+The parent directory contains the smoothed inputs shared by both approaches.

@@ -1,0 +1,13 @@
+# Daytime estimates; no 24-hour averaging correction applied.
+beta1_LW = 0.532207875332
+beta2_LW = 7.48804842825
+alpha11_LW = 0.0348168333212
+alpha12_LW = -0.0485148087766
+alpha21_LW = 0.0431124674056
+alpha22_LW = -0.0307435991115
+beta1_SW = 3.08291299043
+beta2_SW = -4.4128122091
+alpha11_SW = 0.0175460518816
+alpha12_SW = -0.00173751777423
+alpha21_SW = -0.0524701812601
+alpha22_SW = 0.0561473078735

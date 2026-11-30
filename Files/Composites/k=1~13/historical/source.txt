@@ -1,0 +1,3 @@
+Verbatim historical composite files from Git commit 0b1388d3afa19848a6f95b87707850f95647ab12.
+The current generated composites remain in the parent directory.
+The historical text arrays do not record their event catalogue or averaging recipe.

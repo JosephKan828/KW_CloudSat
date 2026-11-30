@@ -9,11 +9,14 @@ mapped to the nearest ERA5 and CloudSat grid points using cyclic distance.
 
 Fit separate LW/SW Ridge models for w and Q; these are not a joint w+Q fit.
 Q stays in its native kg/kg units. Ridge(alpha=1, solver="svd") and the
-saved-composite verification follow the notebook. Verification uses
+composite verification follow the notebook. By default, save matching LW, SW,
+w, and Q composites from the selected event anomalies. Set generate_composites
+to False to reuse existing composite text files. Verification uses
 J @ predictor_composite, without the fitted intercept. Results are saved in
-separate w/k=... and Q/k=... directories under Files/Jacobian and Figure/Jacobian.
-The supplied composite files may represent a different event catalogue;
-these diagnostics are not an independent validation on held-out events.
+separate {w,Q}/event_selected/k=... directories under Files/Jacobian and
+Figure/Jacobian. Composite inputs are grouped under Files/Composites/k=.../.
+Generated composites use the fitting events, so these diagnostics are not an
+independent validation on held-out events. Reused files may use another catalogue.
 """
 
 # Match the notebook's single-thread numerical-library settings.
@@ -31,6 +34,7 @@ from pathlib import Path
 import matplotlib
 import netCDF4 as nc
 import numpy as np
+from scipy.ndimage import convolve1d
 from sklearn.linear_model import Ridge
 
 matplotlib.use("Agg")
@@ -46,6 +50,7 @@ from matplotlib.ticker import MaxNLocator
 project_dir = Path(__file__).resolve().parents[1]
 k_min, k_max = 1, 13
 band_name = f"k={k_min}~{k_max}"
+approach_name = "event_selected"
 event_file = project_dir / "Files" / "KW_events" / f"{band_name}.csv"
 
 olr_file = Path("/work/DATA/Satellite/OLR/olr_anomaly.nc")
@@ -59,11 +64,14 @@ event_end = np.datetime64("2017-12-31", "D")
 latitude_bound = 5.0
 ridge_alpha = 1.0  # Applied in each predictor's native units; Q is not rescaled.
 
-# Retain the notebook's verification against existing saved composites.
-composite_dir = project_dir / "Files"
+# Generate matching composites, or reuse existing files for notebook verification.
+generate_composites = True
+composite_smoothing_degrees = 10.0  # Longitude moving-average width; 0 disables smoothing.
+composite_dir = project_dir / "Files" / "Composites" / band_name
 output_root = project_dir / "Files" / "Jacobian"
 figure_root = project_dir / "Figure" / "Jacobian"
 comparison_window = (-50.0, 50.0)  # relative longitude, degrees
+observation_contour_interval = 0.1  # K/day; label every second contour.
 
 
 # ====================================================
@@ -110,6 +118,20 @@ def event_anomalies(variable, time_slice, latitude_slice, event_times, event_lon
             centered = np.roll(frame, shift=n_lon // 2 - lon_index, axis=-1)
             selected[level, :, event, :] = centered.T
     return selected
+
+
+def smooth_composite(values, longitude_step, width_degrees):
+    """Average finite values over a longitude window on the periodic global grid."""
+    if (not np.isfinite(longitude_step) or longitude_step <= 0
+            or not np.isfinite(width_degrees) or not 0 <= width_degrees <= 360):
+        raise ValueError("Use a positive longitude spacing and a smoothing width from 0 to 360 degrees.")
+    window = max(1, int(round(width_degrees / longitude_step)))
+    kernel = np.ones(window)
+    values = np.ma.asarray(values, dtype=float).filled(np.nan)
+    valid = np.isfinite(values)
+    total = convolve1d(np.where(valid, values, 0.), kernel, axis=-1, mode="wrap")
+    count = convolve1d(valid.astype(float), kernel, axis=-1, mode="wrap")
+    return np.divide(total, count, out=np.full_like(total, np.nan), where=count > 0)
 
 
 def finite_array(values):
@@ -170,9 +192,7 @@ def symmetric_limit(*fields):
     return float(np.ceil(peak / step) * step)
 
 def save_verification_figure(fig, stem):
-    for extension in ("png", "pdf"):
-        fig.savefig(figure_dir / f"{stem}.{extension}", bbox_inches="tight",
-                    facecolor="white")
+    fig.savefig(figure_dir / f"{stem}.png", bbox_inches="tight", facecolor="white")
 
 def plot_prediction_verification(prediction, composite, component):
     """Overlay predicted shading and observed contours, with mean profiles."""
@@ -195,27 +215,40 @@ def plot_prediction_verification(prediction, composite, component):
     )
     observed_for_contours = observed[:, ::3]
     finite_observed = observed_for_contours[np.isfinite(observed_for_contours)]
-    observed_limit = symmetric_limit(observed)
-    contour_levels = MaxNLocator(nbins=8, symmetric=True, steps=[1, 2, 5, 10]).tick_values(-observed_limit, observed_limit)
-    contour_levels = contour_levels[contour_levels != 0.0]
+    interval = observation_contour_interval
+    if not np.isfinite(interval) or interval <= 0:
+        raise ValueError("Observation contour interval must be positive and finite.")
     if finite_observed.size:
+        contour_levels = interval * np.arange(np.floor(finite_observed.min() / interval),
+                                               np.ceil(finite_observed.max() / interval) + 1)
         contour_levels = contour_levels[
-            (contour_levels > finite_observed.min()) & (contour_levels < finite_observed.max())
+            ~np.isclose(contour_levels, 0.) & (contour_levels > finite_observed.min())
+            & (contour_levels < finite_observed.max())
         ]
         if contour_levels.size and observed_for_contours.shape[1] >= 2:
+            major = np.isclose(contour_levels / (2 * interval), np.round(contour_levels / (2 * interval)))
             contours = ax_overlay.contour(
                 longitude[::3], pressure_hpa, np.ma.masked_invalid(observed_for_contours),
-                levels=contour_levels, colors="#202020", linewidths=1.15,
+                levels=contour_levels, colors="#202020", linewidths=np.where(major, 1., .6),
                 linestyles=["dashed" if level < 0 else "solid" for level in contour_levels],
             )
-            ax_overlay.clabel(contours, inline=True, fontsize=12, fmt="%.2f", inline_spacing=5)
+            labels = contour_levels[major] if major.any() else contour_levels
+            ax_overlay.clabel(contours, levels=labels, inline=True, fontsize=10,
+                              fmt="%.2f", inline_spacing=4)
+        if finite_observed.min() < 0 < finite_observed.max() and observed_for_contours.shape[1] >= 2:
+            ax_overlay.contour(longitude[::3], pressure_hpa, np.ma.masked_invalid(observed_for_contours),
+                               levels=[0.], colors="#667085", linewidths=.7, linestyles=":")
+    ax_overlay.text(.98, .03, f"Observed contours: {interval:g} K/day",
+                    transform=ax_overlay.transAxes, ha="right", va="bottom", fontsize=11,
+                    color="#243447", zorder=10,
+                    bbox=dict(facecolor="white", edgecolor="none", alpha=.9))
     ax_overlay.axvline(0.0, color="#475467", ls=":", lw=1.0, alpha=0.8)
     ax_overlay.set(xlim=comparison_window, xlabel="Relative longitude (°)", ylabel="Pressure (hPa)")
     ax_overlay.set_xticks([-50, -25, 0, 25, 50])
     ax_overlay.set_title("(a) Prediction (shading), observation (contours)", pad=12, fontsize=16)
     ax_overlay.text(
         0.025, 0.04, f"Pattern r = {metric_label(metrics['r'])}", transform=ax_overlay.transAxes,
-        fontsize=15, color="#243447", ha="left", va="bottom",
+        fontsize=15, color="#243447", ha="left", va="bottom", zorder=10,
         bbox=dict(boxstyle="round,pad=0.4", facecolor="white", edgecolor="#D0D5DD", alpha=0.94),
     )
 
@@ -362,8 +395,32 @@ with nc.Dataset(heating_file) as dataset:
                                   heating_lat_slice, heating_time_idx, heating_lon_idx)
 heating_valid = np.all(np.isfinite(LW_selected) & np.isfinite(SW_selected), axis=0)
 
-LW_composite = np.loadtxt(composite_dir / "LW_composite.txt")
-SW_composite = np.loadtxt(composite_dir / "SW_composite.txt")
+if generate_composites:
+    composite_dir.mkdir(parents=True, exist_ok=True)
+    # Pool finite event/latitude values, then smooth only the composite longitude
+    # axis. The complete-column mask and regression samples remain unsmoothed.
+    LW_composite = smooth_composite(
+        np.nanmean(LW_selected, axis=(2, 3), dtype=np.float64),
+        longitude_step, composite_smoothing_degrees)
+    SW_composite = smooth_composite(
+        np.nanmean(SW_selected, axis=(2, 3), dtype=np.float64),
+        longitude_step, composite_smoothing_degrees)
+    smoothing_cells = max(1, int(round(composite_smoothing_degrees / longitude_step)))
+    composite_header = (
+        f"Events: {event_file}; {event_start} through {event_end}; {events.size} events.\n"
+        "Time-zonal mean removed at each pressure/latitude; finite event/latitude mean.\n"
+        f"Longitude smoothing: {composite_smoothing_degrees:g} degrees ({smoothing_cells} grid cells); "
+        "periodic finite-value moving average.\n"
+        f"Rows: pressure levels; columns: relative longitude, zero at index {era5_lon.size // 2}.")
+    np.savetxt(composite_dir / "LW_composite.txt", LW_composite,
+               header="Longwave heating anomaly (K/day).\n" + composite_header)
+    np.savetxt(composite_dir / "SW_composite.txt", SW_composite,
+               header="Shortwave heating anomaly (K/day).\n" + composite_header)
+    np.savetxt(composite_dir / "plev.txt", pressure_levels, header="Pressure levels (Pa).")
+    print(f"Saved LW/SW composites and pressure levels to {composite_dir}", flush=True)
+else:
+    LW_composite = np.loadtxt(composite_dir / "LW_composite.txt")
+    SW_composite = np.loadtxt(composite_dir / "SW_composite.txt")
 composite_pressure = np.loadtxt(composite_dir / "plev.txt")
 expected_shape = (pressure_levels.size, era5_lon.size)
 if (LW_composite.shape != expected_shape or SW_composite.shape != expected_shape
@@ -397,8 +454,6 @@ plt.rcParams.update({
     "figure.facecolor": "white",
     "figure.dpi": 120,
     "savefig.dpi": 300,
-    "pdf.fonttype": 42,
-    "ps.fonttype": 42,
 })
 
 observed_color, predicted_color = "#243447", "#D55E00"
@@ -419,8 +474,8 @@ if not lon_window.any():
 # ====================================================
 
 for predictor_name, predictor_file in (("w", w_file), ("Q", humidity_file)):
-    output_dir = output_root / predictor_name / band_name
-    figure_dir = figure_root / predictor_name / band_name
+    output_dir = output_root / predictor_name / approach_name / band_name
+    figure_dir = figure_root / predictor_name / approach_name / band_name
     output_dir.mkdir(parents=True, exist_ok=True)
     figure_dir.mkdir(parents=True, exist_ok=True)
 
@@ -446,6 +501,13 @@ for predictor_name, predictor_file in (("w", w_file), ("Q", humidity_file)):
         predictor_units = getattr(variable, "units", "m s-1" if predictor_name == "w" else "kg kg-1")
         predictor_selected = event_anomalies(variable, w_time_slice, w_lat_slice,
                                              w_time_idx, w_lon_idx)
+
+    if generate_composites:
+        np.savetxt(composite_dir / f"{predictor_name}_composite.txt",
+                   smooth_composite(np.nanmean(predictor_selected, axis=(2, 3), dtype=np.float64),
+                                    longitude_step, composite_smoothing_degrees),
+                   header=f"{predictor_name} anomaly ({predictor_units}).\n" + composite_header)
+        print(f"Saved {predictor_name} composite to {composite_dir}", flush=True)
 
     # Keep separate masks: missing Q must not remove any profiles from the w fit.
     valid_columns = heating_valid & np.all(np.isfinite(predictor_selected), axis=0)

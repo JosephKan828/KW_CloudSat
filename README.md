@@ -3,17 +3,23 @@
 This project identifies Kelvin-wave events from outgoing longwave radiation
 (OLR), fits linear mappings from ERA5 vertical velocity or specific humidity to
 CloudSat radiative heating, and projects those mappings onto two vertical modes.
-The default analysis covers **2006-01-01 through 2017-12-31**, within **5°S–5°N**.
+The integrated parameterization workflow uses **2013-01-01 through 2017-12-31**,
+within **5°S–5°N**, using complete columns from **all available shared daily
+timestamps**, without Kelvin-wave selection. The legacy event-based workflow
+uses a separate catalogue indexed against 2006-01-01 through 2017-12-31.
 
 This README describes the files currently under `Code/`. Regression uses
 **separate Ridge models for velocity and humidity**, each with longwave and
-shortwave responses. Settings are edited at the top of each script; the current
-directory has no pipeline runner or `--mode` interface.
+shortwave responses. For construction and verification together, edit the
+settings at the top of `Code/construct_radiation_parameterization.py` and run it.
+The older Jacobian and coefficient scripts remain available for individual steps.
 
 ## Files and workflow
 
 | File | Purpose |
 | --- | --- |
+| [Code/construct_radiation_parameterization.py](Code/construct_radiation_parameterization.py) | Construct moisture/velocity parameterizations from all complete 2013–2017 daily columns, verify saved composite profiles, and retain held-out diagnostics. Settings are at the top. |
+| [Code/check_moisture_top_levels.py](Code/check_moisture_top_levels.py) | Compare saved moisture predictions with the 100/150-hPa humidity input columns zeroed, without changing or refitting the original models. |
 | [Code/KW_selection.py](Code/KW_selection.py) | Filter OLR in frequency–wavenumber space, select strong local minima, and save event indices and OLR plots. |
 | [Code/select_valid_column.py](Code/select_valid_column.py) | Collocate event-centered atmospheric columns, select complete profiles, fit heating Jacobians, and compare predictions with saved composites. |
 | [Code/calc_kuang_coefficients.py](Code/calc_kuang_coefficients.py) | Apply the Jacobians to two velocity modes or one 500-hPa humidity perturbation, then fit two heating-mode coefficients. |
@@ -21,13 +27,42 @@ directory has no pipeline runner or `--mode` interface.
 | [Code/tests/test_kw_selection_netcdf4.py](Code/tests/test_kw_selection_netcdf4.py) | Synthetic-wave checks for filtering, amplitude preservation, events, dates, and invalid OLR inputs. Contains a legacy script reference; see [Tests](#tests). |
 | [Code/tests/test_select_valid_column.py](Code/tests/test_select_valid_column.py) | Check coordinate mapping, finite-pair metrics, separate regression masks, saved outputs, and rejection of inconsistent grids/dates. |
 | [Code/tests/test_calc_kuang_coefficients.py](Code/tests/test_calc_kuang_coefficients.py) | Check modal projection, humidity scaling, normalization, and pressure validation. One check depends on a removed notebook; see [Tests](#tests). |
+| [Code/tests/test_construct_radiation_parameterization.py](Code/tests/test_construct_radiation_parameterization.py) | Check column extraction, year splits, reduced inputs, evaluation exports, and bootstrap intervals. |
 
-Processing order:
+For integrated construction, run:
+
+```bash
+python Code/construct_radiation_parameterization.py
+```
+
+The script reads ERA5 and CloudSat directly, prepares or reuses the raw-column
+cache, and constructs both `Q` and `w` parameterizations without an OLR or event
+CSV input. Verification uses the existing `Files/Composites/k=1~13/{w,Q,LW,SW}_composite.txt`
+and `Files/Composites/k=1~13/plev.txt`, matching the original verification.
+
+The individual legacy steps are:
 
 1. **OLR → event CSVs:** `KW_selection.py`.
 2. **Events + ERA5 + CloudSat → Jacobians:** `select_valid_column.py`.
-   Existing composite text files are also required for its diagnostics.
+   By default it also generates matching LW/SW/w/Q composite text files for
+   verification. Set `generate_composites=False` to reuse existing composites.
 3. **Jacobians → modal coefficients:** `calc_kuang_coefficients.py`.
+
+The two approaches keep separate output subfolders:
+
+| Approach | Jacobian data | Jacobian and verification figures |
+| --- | --- | --- |
+| `select_valid_column.py`: Kelvin-event columns | `Files/Jacobian/{w,Q}/event_selected/k=1~13/` | `Figure/Jacobian/{w,Q}/event_selected/k=1~13/` |
+| `construct_radiation_parameterization.py`: all complete daily columns | `Files/Radiation_parameterization/all_dates_2013_2017/<timestamp>/<strategy>/{evaluation,final}/Jacobian/{w,Q}/` | `Figure/Jacobian/{w,Q}/all_dates_2013_2017/<timestamp>/` |
+
+The standalone coefficient script follows `event_selected` for its input and
+output folders. The integrated script keeps its coefficients and comparison
+reports inside the all-date run directory. Both approaches read the same
+composite bundle under `Files/Composites/k=1~13/`, containing
+`LW_composite.txt`, `SW_composite.txt`, `w_composite.txt`, `Q_composite.txt`, and
+`plev.txt`. Changing the selected band changes the composite folder in
+`select_valid_column.py`; set `composite_dir` in the integrated and sensitivity
+scripts to that same folder when comparing another band.
 
 ## Inputs and execution
 
@@ -41,15 +76,16 @@ defaults and should be edited for another machine.
 | ERA5 geometric vertical velocity | `/data92/b11209013/ERA5_GRIB/Data/tropical_-10_10/w.nc` | `w(time, plev, lat, lon)`, m s⁻¹; `plev` in Pa. |
 | ERA5 specific humidity | `/data92/b11209013/ERA5_GRIB/Data/tropical_-10_10/Q.nc` | `Q(time, plev, lat, lon)`, kg kg⁻¹; same dates/grid as `w`. |
 | Gridded CloudSat heating | `/data92/b11209013/CloudSat/DATA/QR_gridded_15layer_-5_5.nc` | `QLW`, `QSW`, each `(time, lev, latitude, longitude)`, K day⁻¹; `lev` in Pa. |
-| Saved composites | `Files/{w,Q,LW,SW}_composite.txt`, plus `Files/plev.txt` | Composites are `(pressure level, relative longitude)` with native predictor units or K day⁻¹ heating; pressure is Pa. |
+| Saved composites | `Files/Composites/k=1~13/{w,Q,LW,SW}_composite.txt`, plus `Files/Composites/k=1~13/plev.txt` | Composites are `(pressure level, relative longitude)` with native predictor units or K day⁻¹ heating; pressure is Pa. |
 
 The scripts expect geometric `w` already. They do not convert pressure velocity
-ω to `w`, regrid ERA5/CloudSat, or create the saved composite text files. Units
+ω to `w` or regrid ERA5/CloudSat. Units
 are assumed as above rather than converted from arbitrary unit strings.
-Composites must already use event-centered longitude ordering and a compatible
-event selection; only their shapes and pressure coordinates are checked.
+For composite verification, composites must already use event-centered
+longitude ordering and a compatible event selection; only their shapes and
+pressure coordinates are checked.
 
-**Connect the event paths before running.** The selector writes to
+**For the legacy event-based workflow, connect the event paths before running.** The selector writes to
 `Files/KW_events_netcdf4/`, but regression currently reads `Files/KW_events/`.
 To use newly selected events, change `event_file` in `select_valid_column.py` to:
 
@@ -69,6 +105,146 @@ python Code/KW_selection.py
 python Code/select_valid_column.py
 python Code/calc_kuang_coefficients.py
 ```
+
+## Integrated 2013–2017 construction and verification
+
+`Code/construct_radiation_parameterization.py` keeps the existing script style:
+paths and scientific settings at the top, followed by column preparation,
+regression, projection, and verification functions. It is self-contained and
+does not import the superseded calibration or comparison scripts.
+
+The script uses every calendar day shared by ERA5 velocity, ERA5 humidity,
+and CloudSat within `start_date` and `end_date`, inclusive. These are daily
+products, whose time-of-day labels differ, so records are matched by calendar
+day. Missing dates are allowed; duplicate daily records are rejected. Each
+complete latitude/longitude column on each shared date enters **once**.
+
+A valid column has finite LW and SW heating at every pressure level, plus a
+complete profile of the current predictor. Finite zero heating remains valid.
+Moisture and velocity use separate masks and regressions; a missing humidity
+profile does not remove a velocity sample. Reference means use shared daily
+records in the corresponding training years only.
+
+1. Tune LW/SW Ridge penalties on **2013–2015**, leaving one development year
+   out at a time. Reference means and predictor scales use fold-training years
+   only. The loss equally weights LW, SW, and net heating in the two original
+   heating-mode coordinates.
+2. Fit on **2013–2015** and verify on **2016–2017**. Save both the full-profile
+   regression scores and the reduced Q500/two-velocity-mode scores. These test
+   years were inspected in earlier analyses, so their evaluation is diagnostic.
+3. Refit on **2013–2017** using the development-selected penalties. Export
+   `beta1`, `beta2`, and the four `alpha` coefficients for both LW and SW.
+   `standardized_tuned` supplies the main parameter bundle; native fixed and
+   tuned fits remain as comparisons. Bootstrap intervals use calendar months.
+4. Apply the final native-unit Jacobians directly to `w_composite.txt` and
+   `Q_composite.txt`: `heating_prediction = Jacobian @ predictor_composite`.
+   Omit the intercept, additional reference-mean subtraction, and humidity
+   conversion, exactly as in `select_valid_column.py`. Compare with the saved
+   LW/SW composites over **−50° to +50° relative longitude**, at all levels.
+
+Construction still uses all available valid 2013–2017 columns; the composite
+profiles are inputs to verification only. Their catalogue and date range are
+not inferred from the text arrays, so these are composite diagnostics rather
+than an independent held-out evaluation. Edit `composite_dir` and
+`comparison_window` at the top of the script to use other compatible composites.
+
+The Q500 conversion, original density-weighted velocity inputs, and heating-mode
+normalization are unchanged. Reduced verification uses `q500=(Lv/Cp)*Q500`
+and fits density-weighted velocity anomalies onto the two stored velocity
+profiles at native pressure levels within 0–14 km. It applies evaluation
+coefficients without an intercept, as in the reduced dynamical model. This
+input reduction can lose skill relative to the full-profile regression; its
+scores are reported separately. Tuning still scores the full-profile
+regression projected onto heating modes.
+
+Results go to `Files/Radiation_parameterization/all_dates_2013_2017/<timestamp>/`.
+The earlier event-selected results remain under their original band directory.
+
+- `radiation_parameters.json` and `parameters_assignment.txt`: final parameters
+  from all five years. The JSON also records years, penalties, units, and hashes.
+- `<strategy>/{evaluation,final}/{Jacobian,Kuang_coefficients}/{Q,w}/`: native
+  Jacobians, intercepts, coefficients, references, scales, and unit responses.
+- `holdout_metrics.csv`, `holdout_by_year.csv`: full-profile regression scores.
+- `parameterization_metrics.csv`, `parameterization_by_year.csv`: reduced-form
+  modal scores using held-out data and evaluation coefficients.
+- `modal_projection.npz`, `model_input_projection.npz`: reproducible output and
+  input maps. The latter maps native predictor anomalies to model amplitudes.
+- `projection_errors.csv`, CV reports, fold stability, and coefficient intervals:
+  projection, tuning, and sampling uncertainty reports.
+- `date_mapping.csv`: every shared date, its original source indices, and the
+  number of complete columns for each predictor, including dates with none.
+- `composite_verification_metrics.csv`: finite-pair composite pattern r, R²,
+  amplitude ratio, RMSE, bias, and pair count for both predictors and LW/SW.
+  Each primary final Jacobian directory also contains `LW_prediction.txt`,
+  `SW_prediction.txt`, `relative_longitude.txt`, and `verification_metrics.csv`.
+
+Figures are saved as PNG files under the existing `Figure/` directory:
+
+- `Figure/Jacobian/{w,Q}/all_dates_2013_2017/<timestamp>/Jacobian.png`:
+  final `standardized_tuned` Jacobians in the original matrix-figure format,
+  with LW/SW panels, pressure labels, and a shared symmetric color scale for
+  each predictor. Values retain native units.
+- In those same predictor directories, `Longwave.png` and
+  `Shortwave.png` compare predicted shading against observed contours,
+  with an observed/predicted longitude-mean profile panel. Inputs are the saved
+  w/Q composite profiles; targets are the saved LW/SW composites. These plots
+  use the original relative-longitude window and native units.
+- `LW_SW_prediction_scatter.png` uses the same finite composite pairs,
+  the original full-range axes, and the 1:1 agreement line.
+- The separate `heldout/` subdirectory retains the individual-column overlays
+  and `LW_SW_prediction_scatter.png` for the full regression, plus
+  `LW_SW_parameterization_scatter.png` for reduced inputs against observed
+  heating modes, pooling modes 1–2. These use evaluation fits trained on
+  2013–2015 and complete 2016–2017 test columns. Those scatter axes use a
+  labelled 0.5–99.5 percentile zoom; the displayed fraction is reported and
+  all pairs, including extremes, enter the annotated scores.
+- `Figure/Radiation_parameterization/all_dates_2013_2017/<timestamp>/`:
+  holdout scores, unit responses, and coefficient intervals.
+
+`prediction_verification_metrics.csv` retains the individual-column scores
+behind the secondary `heldout/` plots. The primary composite verification and
+these held-out diagnostics answer different questions: response to the supplied
+composite profiles, and predictive skill on individual columns, respectively.
+
+To reproduce a reduced prediction, subtract the saved evaluation fit's
+latitude-dependent predictor reference, apply the corresponding input map,
+then multiply by the evaluation coefficient matrix transpose. For final-model
+predictions, use the final fit's reference and coefficients together. Final
+fits include the verification years and are not used for held-out scores.
+
+All exports retain the daytime scope of the selected data; no 24-hour correction
+is applied. Existing result directories and the downstream model's parameters
+are preserved. Source changes invalidate the cache; set `rebuild_cache=True`
+in the integrated script to rebuild it. The cache is
+`Files/Radiation_column_cache/all_dates_2013_2017.npz`; its sampling-policy and
+source signatures prevent reuse of an event-selected cache. All paths, dates,
+and numerical settings are edited directly at the top of the script. There
+are no command-line parser layers.
+
+## Moisture upper-level sensitivity
+
+Run `python Code/check_moisture_top_levels.py` after setting `run_dir` at the
+top. Jacobian columns are humidity inputs and rows are heating outputs. The
+script zeros the 100-hPa column, the 150-hPa column, or both, keeping the fitted
+intercepts and all heating output levels. This checks removal from the existing
+fit; it does not fit an alternative model without those inputs.
+
+Composite comparisons use the final Jacobians and the original −50° to +50°
+window, without an intercept. Individual-column comparisons use the evaluation
+fits and their training-only references and intercepts on 2016–2017, also
+reported separately by year. LW, SW, net heating, and output-level metrics are
+saved under `<run_dir>/moisture_top_levels_sensitivity/`, together with the
+modified matrices, composite predictions, input scales, and existing CV-fold
+peak coefficients. Original fit files remain unchanged.
+
+Figures go to `Figure/Jacobian/Q/all_dates_2013_2017/<timestamp>/top_levels_sensitivity/`
+in PNG format. They compare composite patterns and mean profiles, RMSE by
+output level, and native Jacobians with `J[:, j] * std(q_j)`. The latter shows
+the partial response to one training standard deviation at each input level;
+it helps compare inputs with very different humidity scales. It is not an
+independent variance attribution because humidity levels are correlated.
+Zeroing the top two input columns leaves the existing reduced Q500 coefficients
+exactly unchanged, which the script checks numerically.
 
 ## `KW_selection.py`: Kelvin-wave events
 
@@ -202,9 +378,49 @@ units is a separate operation.
 
 Composite predictions use `J @ predictor_composite`. Fitted intercepts are
 saved but **omitted** from these predictions and subsequent modal responses.
-There is no training/validation event split. Existing composites may use another
-event catalogue, so these are composite diagnostics rather than independent
-validation on held-out events.
+There is no training/validation event split. Generated composites use the fitting
+events; reused composites may use another catalogue. These are composite
+diagnostics rather than independent validation on held-out events.
+
+With `generate_composites=True` (the default), the script writes
+`Files/Composites/k=1~13/{LW,SW,w,Q}_composite.txt` and `Files/Composites/k=1~13/plev.txt`. For LW, the input is
+CloudSat `QLW` in K day⁻¹. At every pressure and latitude, remove the
+time–longitude mean over `event_start` through `event_end`, select event dates,
+map each OLR event longitude to the nearest target-grid longitude, and roll
+that longitude to the center. `LW_selected` then has axes
+`(level, relative longitude, event, latitude)`, so the composite is:
+
+```python
+LW_composite = smooth_composite(
+    np.nanmean(LW_selected, axis=(2, 3), dtype=np.float64),
+    longitude_step, composite_smoothing_degrees)
+```
+
+This pools finite event/latitude values, retaining valid zero heating, without
+temporal lags or the complete-profile mask used for regression. It then applies
+a **10° longitude moving average** (`composite_smoothing_degrees=10.0`), which
+uses 40 grid cells at 0.25° spacing. Longitude wraps periodically, missing values
+are excluded from each window, and a window with no finite samples remains NaN.
+Set the width to zero to disable smoothing. The other three composites follow
+the same construction, so LW/SW observations and w/Q inputs use the same filter.
+The regression samples and fitted Jacobians are not smoothed. Smoothing happens
+once during composite generation; reusing saved composites or reading them in
+the integrated/sensitivity scripts applies no additional filter.
+
+Outputs have 15 rows
+and 1440 columns on the current data grid; zero relative longitude is column
+720 (zero-based), and pressure levels remain in Pa. Headers record the event
+catalogue, dates, number of events, units, averaging rule, and smoothing width. These shared
+filenames are replaced when generation is enabled; set it to `False` to keep
+using a supplied composite set. The exact recipe for the older deleted text
+arrays is not documented, so new values may differ from those historical files.
+
+For a **2013–2017** composite set, set the date range to 2013-01-01 through
+2017-12-31 in both `KW_selection.py` and `select_valid_column.py`, then run them
+in that order. Rebuild the event CSV after changing the selector dates: its time
+indices refer to the chosen OLR subset. The legacy defaults remain 2006–2017.
+The integrated `construct_radiation_parameterization.py` can then read these
+composites while still fitting its Jacobians from all complete 2013–2017 columns.
 
 Metrics use matching finite pairs across all pressure levels and **−50° to
 +50°** relative longitude, with equal grid-point weights:
@@ -216,17 +432,22 @@ Metrics use matching finite pairs across all pressure levels and **−50° to
 - `rmse`, `bias`: K day⁻¹; bias is prediction minus observation.
 - `n_pairs`: finite-pair count. Undefined metrics are NaN.
 
-Data go to `Files/Jacobian/{w,Q}/k=.../`:
+Data go to `Files/Jacobian/{w,Q}/event_selected/k=.../`:
 
 - `Jacob_LW.txt`, `Jacob_SW.txt`, `plev.txt`.
 - `intercept_LW.txt`, `intercept_SW.txt`, `fit_info.txt`.
 - `event_grid_mapping.csv`, recording dates and OLR/ERA5/CloudSat indices.
 - `LW_prediction.txt`, `SW_prediction.txt`, `verification_metrics.csv`.
 
-Figures in `Figure/Jacobian/{w,Q}/k=.../` are `Longwave`, `Shortwave`,
-`LW_SW_prediction_scatter`, and `Jacobian`, each in PNG and PDF. LW/SW overlays
+Figures in `Figure/Jacobian/{w,Q}/event_selected/k=.../` are `Longwave`, `Shortwave`,
+`LW_SW_prediction_scatter`, and `Jacobian`, each in PNG format. LW/SW overlays
 share a symmetric prediction color scale within each predictor; Jacobian panels
 share their own symmetric scale. Observed contours retain K day⁻¹ units.
+Composite observation contours use `observation_contour_interval=0.1` K day⁻¹
+in both fitting scripts, with thinner intermediate lines and labels every
+0.2 K day⁻¹. Positive contours are solid, negative contours dashed, and the
+zero contour dotted gray. Change that setting in both scripts to keep their
+composite plots directly comparable.
 Display scales do not change saved values or fitted coefficients.
 
 ## `calc_kuang_coefficients.py`: modal projection
@@ -301,7 +522,7 @@ input rather than two humidity input modes.
 
 ### Projection and coefficient interpretation
 
-1. Load `Files/Jacobian/{w,Q}/k=.../{plev,Jacob_LW,Jacob_SW}.txt`.
+1. Load `Files/Jacobian/{w,Q}/event_selected/k=.../{plev,Jacob_LW,Jacob_SW}.txt`.
    Require finite square Jacobians, strictly increasing pressures in Pa, and
    pressure coverage of the full modal atmosphere.
 2. Apply `heating_ERA5 = jacobian @ input_ERA5`, in K day⁻¹, then linearly
@@ -345,12 +566,12 @@ chain rule and leaves velocity coefficients unchanged. Changing
 `humidity_plot_amplitude_K` scales only plotted humidity responses and
 reconstructions; saved coefficients and profile arrays retain unit amplitude.
 
-Outputs in `Files/Kuang_coefficients/{w,Q}/k=.../` include LW/SW coefficient
+Outputs in `Files/Kuang_coefficients/{w,Q}/event_selected/k=.../` include LW/SW coefficient
 files, `projection_errors.csv`, `normalization.txt`, and `mode_profiles.npz`.
 The NPZ retains `z`, `p`, `rho`, `G_stack`, `G_J_stack`, `plev`, `input_ERA5`,
 thermodynamic conversion constants, and LW/SW responses/reconstructions.
-With `make_plots=True`, `verification.png` and `verification.pdf` go to
-`Figure/Kuang_coefficients/{w,Q}/k=.../`.
+With `make_plots=True`, `verification.png` goes to
+`Figure/Kuang_coefficients/{w,Q}/event_selected/k=.../`.
 
 ## `utils.py`: helper definitions
 
@@ -375,7 +596,18 @@ fit costs approximately `O(N * L^2 + L^3)`.
 
 ## Tests
 
-The existing tests use `unittest` and temporary synthetic inputs:
+The integrated workflow tests use `unittest` and temporary
+synthetic inputs:
+
+```bash
+python -m unittest Code/tests/test_construct_radiation_parameterization.py -v
+```
+
+These check training-only preprocessing and tuning, original unit conventions,
+reduced-input recovery, saved evaluation predictions, and the integrated entry
+point's cache reuse and exports for both predictors.
+
+To run the full suite, including the legacy scripts:
 
 ```bash
 python -m unittest discover -s Code/tests -v
