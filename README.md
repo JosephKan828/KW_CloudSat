@@ -55,9 +55,10 @@ The two approaches keep separate output subfolders:
 | `select_valid_column.py`: Kelvin-event columns | `Files/Jacobian/{w,Q}/event_selected/k=1~13/` | `Figure/Jacobian/{w,Q}/event_selected/k=1~13/` |
 | `construct_radiation_parameterization.py`: all complete daily columns | `Files/Radiation_parameterization/all_dates_2013_2017/<timestamp>/<strategy>/{evaluation,final}/Jacobian/{w,Q}/` | `Figure/Jacobian/{w,Q}/all_dates_2013_2017/<timestamp>/` |
 
-The standalone coefficient script follows `event_selected` for its input and
-output folders. The integrated script keeps its coefficients and comparison
-reports inside the all-date run directory. Both approaches read the same
+The standalone coefficient script reads both approaches and groups its exports
+under `Files/Kuang_coefficients/<approach>/`, with `w` and `Q` subfolders. The
+integrated script also keeps its coefficients and comparison reports inside
+the all-date run directory. Both fitting approaches read the same
 composite bundle under `Files/Composites/k=1~13/`, containing
 `LW_composite.txt`, `SW_composite.txt`, `w_composite.txt`, `Q_composite.txt`, and
 `plev.txt`. Changing the selected band changes the composite folder in
@@ -103,8 +104,13 @@ After editing settings, run from the repository root:
 ```bash
 python Code/KW_selection.py
 python Code/select_valid_column.py
+python Code/construct_radiation_parameterization.py
 python Code/calc_kuang_coefficients.py
 ```
+
+The coefficient script processes both approaches by default. For an event-only
+workflow, set `approaches=("event_selected",)` at the top of that script and
+omit integrated construction from this sequence.
 
 ## Integrated 2013–2017 construction and verification
 
@@ -522,7 +528,9 @@ input rather than two humidity input modes.
 
 ### Projection and coefficient interpretation
 
-1. Load `Files/Jacobian/{w,Q}/event_selected/k=.../{plev,Jacob_LW,Jacob_SW}.txt`.
+1. Load `Files/Jacobian/{w,Q}/event_selected/k=.../{plev,Jacob_LW,Jacob_SW}.txt`
+   for the event-selected approach, or
+   `<all-date run>/<strategy>/final/Jacobian/{w,Q}/` for the all-date approach.
    Require finite square Jacobians, strictly increasing pressures in Pa, and
    pressure coverage of the full modal atmosphere.
 2. Apply `heating_ERA5 = jacobian @ input_ERA5`, in K day⁻¹, then linearly
@@ -566,12 +574,31 @@ chain rule and leaves velocity coefficients unchanged. Changing
 `humidity_plot_amplitude_K` scales only plotted humidity responses and
 reconstructions; saved coefficients and profile arrays retain unit amplitude.
 
-Outputs in `Files/Kuang_coefficients/{w,Q}/event_selected/k=.../` include LW/SW coefficient
-files, `projection_errors.csv`, `normalization.txt`, and `mode_profiles.npz`.
+Run `python Code/calc_kuang_coefficients.py` to project both saved Jacobian sets.
+It uses the original atmosphere, density weighting, and Q500 conversion for
+both approaches. `all_dates_run=None` selects the latest run containing
+`run_config.json`; set it to a particular run directory for a fixed source.
+`all_dates_strategy="standardized_tuned"` selects the primary final fit.
+
+The approach-specific output roots are:
+
+- `Files/Kuang_coefficients/event_selected/k=1~13/`
+- `Files/Kuang_coefficients/all_dates_2013_2017/<timestamp>/<strategy>/`
+
+Each root contains `parameters_assignment.txt` with all 12 named Kuang
+parameters and `radiation_parameters.json` with the same values, input-unit
+conventions, source Jacobian paths, and source hashes. Rows of the velocity
+matrix map to the first index of `alpha`; columns map to its second index.
+The two moisture rows become `beta1` and `beta2` for each heating component.
+
+The `w/` and `Q/` subfolders include LW/SW coefficient files,
+`projection_errors.csv`, `normalization.txt`, and `mode_profiles.npz`.
 The NPZ retains `z`, `p`, `rho`, `G_stack`, `G_J_stack`, `plev`, `input_ERA5`,
 thermodynamic conversion constants, and LW/SW responses/reconstructions.
 With `make_plots=True`, `verification.png` goes to
-`Figure/Kuang_coefficients/{w,Q}/event_selected/k=.../`.
+`Figure/Kuang_coefficients/<approach>/<band or run/strategy>/{w,Q}/`.
+Projection uses the saved native-unit Jacobians directly; composite smoothing
+is confined to verification.
 
 ## `utils.py`: helper definitions
 

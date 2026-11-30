@@ -45,7 +45,7 @@ class CoefficientTests(unittest.TestCase):
         exec(compile(setup, str(SCRIPT), "exec"), namespace)
         namespace.update(jacobian_root=self.root / "Jacobians",
                          output_root=self.root / "coefficients", figure_root=self.root / "figures",
-                         make_plots=False)
+                         make_plots=False, approaches=("event_selected",))
         namespace.update(settings)
         with contextlib.redirect_stdout(io.StringIO()):
             exec(compile(analysis, str(SCRIPT), "exec"), namespace)
@@ -59,18 +59,18 @@ class CoefficientTests(unittest.TestCase):
         for index in (6, 8, 10, 11):
             exec("".join(notebook["cells"][index]["source"]), reference)
         for radiation in ("LW", "SW"):
-            actual = np.loadtxt(self.root / "coefficients" / "w" / "event_selected" / "k=1~13"
+            actual = np.loadtxt(self.root / "coefficients" / "event_selected" / "k=1~13" / "w"
                                 / f"{radiation}_coefficients.txt", ndmin=2)
             np.testing.assert_allclose(actual, reference[f"{radiation.lower()}_coeff"],
                                        rtol=1e-13, atol=1e-13)
         for predictor in ("w", "Q"):
-            image = self.root / "figures" / predictor / "event_selected" / "k=1~13" / "verification.png"
+            image = self.root / "figures" / "event_selected" / "k=1~13" / predictor / "verification.png"
             self.assertGreater(image.stat().st_size, 0)
         self.assertFalse(any((self.root / "figures").rglob("*.pdf")))
 
     def test_humidity_uses_500_hpa_model_kelvin_scaling_and_saves_native_units(self):
         result = self.run_analysis(predictors=("Q",))
-        directory = self.root / "coefficients" / "Q" / "event_selected" / "k=1~13"
+        directory = self.root / "coefficients" / "event_selected" / "k=1~13" / "Q"
         with np.load(directory / "mode_profiles.npz") as profiles:
             self.assertEqual(profiles["input_ERA5"].shape, (15, 1))
             self.assertEqual(np.count_nonzero(profiles["input_ERA5"]), 1)
@@ -94,22 +94,66 @@ class CoefficientTests(unittest.TestCase):
 
     def test_humidity_plot_amplitude_does_not_change_the_coefficients(self):
         self.run_analysis(predictors=("Q",), humidity_plot_amplitude_K=1.0)
-        path = self.root / "coefficients" / "Q" / "event_selected" / "k=1~13" / "LW_coefficients.txt"
+        path = self.root / "coefficients" / "event_selected" / "k=1~13" / "Q" / "LW_coefficients.txt"
         first = np.loadtxt(path)
         self.run_analysis(predictors=("Q",), humidity_plot_amplitude_K=2.0)
         np.testing.assert_array_equal(np.loadtxt(path), first)
+
+    def test_both_approaches_use_separate_sources_and_export_named_parameters(self):
+        runs = self.root / "runs"
+        older = runs / "2026-01-01"
+        older.mkdir(parents=True)
+        (older / "run_config.json").write_text("{}")
+        source_run = runs / "2026-01-02"
+        for predictor in ("w", "Q"):
+            directory = source_run / "standardized_tuned" / "final" / "Jacobian" / predictor
+            directory.mkdir(parents=True)
+            np.savetxt(directory / "plev.txt", self.plev)
+            for radiation in ("LW", "SW"):
+                np.savetxt(directory / f"Jacob_{radiation}.txt", 2 * self.jacobians[predictor, radiation])
+        (source_run / "run_config.json").write_text("{}")
+        # A newer directory without a completed run configuration is ignored.
+        (runs / "2026-01-03").mkdir()
+        self.run_analysis(approaches=("event_selected", "all_dates_2013_2017"),
+                          all_dates_root=runs, make_plots=True)
+        event_dir = self.root / "coefficients" / "event_selected" / "k=1~13"
+        all_dir = self.root / "coefficients" / "all_dates_2013_2017" / source_run.name / "standardized_tuned"
+        for predictor in ("w", "Q"):
+            for radiation in ("LW", "SW"):
+                event = np.loadtxt(event_dir / predictor / f"{radiation}_coefficients.txt", ndmin=2)
+                all_dates = np.loadtxt(all_dir / predictor / f"{radiation}_coefficients.txt", ndmin=2)
+                np.testing.assert_allclose(all_dates, 2 * event, atol=1e-12)
+        for directory in (event_dir, all_dir):
+            bundle = json.loads((directory / "radiation_parameters.json").read_text())
+            parameters = bundle["radiation_parameters"]
+            self.assertEqual(len(parameters), 12)
+            self.assertEqual(len(bundle["metadata"]["source_jacobians"]), 4)
+            for radiation in ("LW", "SW"):
+                moisture = np.loadtxt(directory / "Q" / f"{radiation}_coefficients.txt", ndmin=2)
+                velocity = np.loadtxt(directory / "w" / f"{radiation}_coefficients.txt", ndmin=2)
+                self.assertEqual(parameters[f"beta1_{radiation}"], moisture[0, 0])
+                self.assertEqual(parameters[f"beta2_{radiation}"], moisture[1, 0])
+                for output in range(2):
+                    for input_mode in range(2):
+                        self.assertEqual(parameters[f"alpha{output+1}{input_mode+1}_{radiation}"],
+                                         velocity[output, input_mode])
+            for predictor in ("w", "Q"):
+                figure = self.root / "figures" / directory.relative_to(self.root / "coefficients") / predictor / "verification.png"
+                self.assertGreater(figure.stat().st_size, 0)
+        self.assertIn(source_run.name, (all_dir / "parameters_assignment.txt").read_text())
+        self.assertFalse(any((self.root / "figures").rglob("*.pdf")))
 
     def test_latent_heat_changes_only_moisture_coefficients_by_the_chain_rule(self):
         first = self.run_analysis()
         original = {}
         for predictor in ("w", "Q"):
             for radiation in ("LW", "SW"):
-                path = self.root / "coefficients" / predictor / "event_selected" / "k=1~13" / f"{radiation}_coefficients.txt"
+                path = self.root / "coefficients" / "event_selected" / "k=1~13" / predictor / f"{radiation}_coefficients.txt"
                 original[predictor, radiation] = np.loadtxt(path, ndmin=2)
         self.run_analysis(latent_heat=2 * first["latent_heat"])
         for predictor in ("w", "Q"):
             for radiation in ("LW", "SW"):
-                path = self.root / "coefficients" / predictor / "event_selected" / "k=1~13" / f"{radiation}_coefficients.txt"
+                path = self.root / "coefficients" / "event_selected" / "k=1~13" / predictor / f"{radiation}_coefficients.txt"
                 expected = original[predictor, radiation] * (0.5 if predictor == "Q" else 1.0)
                 np.testing.assert_allclose(np.loadtxt(path, ndmin=2), expected)
 
@@ -122,7 +166,7 @@ class CoefficientTests(unittest.TestCase):
         for radiation in ("LW", "SW"):
             np.savetxt(directory / f"Jacob_{radiation}.txt", np.zeros((15, 15)))
         self.run_analysis(predictors=("w",))
-        output = self.root / "coefficients" / "w" / "event_selected" / "k=1~13"
+        output = self.root / "coefficients" / "event_selected" / "k=1~13" / "w"
         np.testing.assert_array_equal(np.loadtxt(output / "LW_coefficients.txt"), np.zeros((2, 2)))
         with (output / "projection_errors.csv").open() as stream:
             errors = list(csv.DictReader(stream))

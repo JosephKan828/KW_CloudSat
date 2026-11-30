@@ -1,0 +1,14 @@
+# event_selected: k=1~13
+# Daytime coefficients; Q500 input uses model moisture in K.
+alpha11_LW = 0.0322044248728
+alpha12_LW = -0.0396031834531
+alpha21_LW = 0.0424261882684
+alpha22_LW = -0.0321116000143
+alpha11_SW = 0.00956191477749
+alpha12_SW = -0.00678672603517
+alpha21_SW = -0.033178686603
+alpha22_SW = 0.0356150953759
+beta1_LW = 0.848074614837
+beta2_LW = 2.50022706599
+beta1_SW = 0.767915430483
+beta2_SW = -1.28139008394
