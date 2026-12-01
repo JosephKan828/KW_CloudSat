@@ -488,6 +488,24 @@ class ExtractionTests(unittest.TestCase):
         self.assertEqual(int(selected.sum()), 1)
         np.testing.assert_array_equal(self.data["Q_SW"][selected], np.zeros((1, 15)))
 
+    def test_event_sample_dates_do_not_change_daily_reference_statistics(self):
+        requested = self.days[[1, 5, 1]]
+        with contextlib.redirect_stdout(io.StringIO()):
+            subset = workflow.extract_columns(
+                start=workflow.start_date, end=workflow.end_date, bound=workflow.latitude_bound,
+                sources={"Q": self.root / "Q.nc", "w": self.root / "w.nc", "heat": self.root / "heating.nc"},
+                chunk_size=2, sample_days=requested)
+        np.testing.assert_array_equal(subset["days"], self.data["days"])
+        for variable in ("Q", "w", "LW", "SW"):
+            for statistic in ("sum", "count"):
+                np.testing.assert_allclose(subset[f"{statistic}_{variable}"],
+                                           self.data[f"{statistic}_{variable}"], atol=1e-12)
+        for predictor in ("Q", "w"):
+            selected = np.isin(self.data[f"{predictor}_day"], requested)
+            for name in ("X", "LW", "SW", "day", "lat", "lon"):
+                np.testing.assert_array_equal(subset[f"{predictor}_{name}"],
+                                              self.data[f"{predictor}_{name}"][selected])
+
     def test_inclusive_dates_and_matching_source_indices(self):
         self.assertEqual(self.data["days"][0], np.datetime64("2013-01-01"))
         self.assertEqual(self.data["days"][-1], np.datetime64("2017-12-31"))

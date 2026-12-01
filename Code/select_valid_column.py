@@ -8,10 +8,13 @@ An OLR longitude INDEX is first converted to an OLR longitude VALUE, then
 mapped to the nearest ERA5 and CloudSat grid points using cyclic distance.
 
 Fit separate LW/SW Ridge models for w and Q; these are not a joint w+Q fit.
-Q stays in its native kg/kg units. Ridge(alpha=1, solver="svd") and the
-composite verification follow the notebook. By default, save matching LW, SW,
-w, and Q composites from the selected event anomalies. Set generate_composites
-to False to reuse existing composite text files. Verification uses
+Column preparation shares the all-date workflows' daily alignment, finite-value
+handling, time-zonal references, and float64 anomaly calculation. Standardize
+predictors before Ridge(alpha=1, solver="svd"), then export native-unit Jacobians.
+The fixed penalty and full-period event fit are retained; there is no tuning or
+held-out evaluation in this script. By default, reuse the same saved composites
+as the all-date workflows. Set generate_composites to True to regenerate them
+from event anomalies. Verification uses
 J @ predictor_composite, without the fitted intercept. Results are saved in
 separate {w,Q}/event_selected/k=... directories under Files/Jacobian and
 Figure/Jacobian. Composite inputs are grouped under Files/Composites/k=.../.
@@ -19,23 +22,26 @@ Generated composites use the fitting events, so these diagnostics are not an
 independent validation on held-out events. Reused files may use another catalogue.
 """
 
-# Match the notebook's single-thread numerical-library settings.
+# Match the all-date numerical-library settings.
 import os
 for thread_setting in (
     "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
     "VECLIB_MAXIMUM_THREADS", "NUMEXPR_NUM_THREADS", "BLIS_NUM_THREADS",
 ):
-    os.environ[thread_setting] = "1"
+    os.environ.setdefault(thread_setting, "1")
 
 import csv
-from datetime import datetime
+import json
 from pathlib import Path
 
 import matplotlib
 import netCDF4 as nc
 import numpy as np
 from scipy.ndimage import convolve1d
-from sklearn.linear_model import Ridge
+from construct_radiation_parameterization import (
+    anomalies, calendar_days, extract_columns, fit_regression, native_parameters,
+    reference_mean,
+)
 
 matplotlib.use("Agg")
 from matplotlib import pyplot as plt
@@ -62,10 +68,12 @@ heating_file = Path("/data92/b11209013/CloudSat/DATA/QR_gridded_15layer_-5_5.nc"
 event_start = np.datetime64("2006-01-01", "D")
 event_end = np.datetime64("2017-12-31", "D")
 latitude_bound = 5.0
-ridge_alpha = 1.0  # Applied in each predictor's native units; Q is not rescaled.
+chunk_days = 8
+ridge_alpha = 1.0  # Fixed penalty; tuning is a separate modeling choice.
+standardize_predictors = True  # Same StandardScaler preprocessing as the primary all-date fits.
 
-# Generate matching composites, or reuse existing files for notebook verification.
-generate_composites = True
+# Reuse the common verification bundle, or explicitly regenerate event composites.
+generate_composites = False
 composite_smoothing_degrees = 10.0  # Longitude moving-average width; 0 disables smoothing.
 composite_dir = project_dir / "Files" / "Composites" / band_name
 output_root = project_dir / "Files" / "Jacobian"
@@ -81,17 +89,6 @@ jacobian_color_limits = {"Q": 1000., "w": 10.}
 # 2. Functions used for more than one dataset
 # ====================================================
 
-def calendar_days(time_variable):
-    """Read daily dates from either CF time or ERA5's YYYYMMDD.fraction."""
-    values = np.asarray(time_variable[:])
-    if time_variable.units.startswith("day as %Y%m%d"):
-        dates = [datetime.strptime(str(int(value)), "%Y%m%d") for value in values]
-    else:
-        dates = nc.num2date(values, time_variable.units,
-                           calendar=getattr(time_variable, "calendar", "standard"))
-    return np.array([date.strftime("%Y-%m-%d") for date in dates], dtype="datetime64[D]")
-
-
 def nearest_longitude(event_longitudes, target_longitudes):
     """Return nearest grid indices, including across the 0/360-degree boundary."""
     distance = np.abs(
@@ -100,27 +97,35 @@ def nearest_longitude(event_longitudes, target_longitudes):
     return np.argmin(distance, axis=1)
 
 
-def event_anomalies(variable, time_slice, latitude_slice, event_times, event_longitudes):
-    """Remove the time-zonal mean and center each event on the longitude axis.
+def event_anomalies(variable, latitude_slice, event_times, event_longitudes, reference):
+    """Center event frames after subtracting the shared daily reference.
 
-    Read one pressure level at a time to avoid loading all 12 years and all
-    15 levels at once. Return (level, relative longitude, event, latitude),
-    the same arrangement as the notebook's selected arrays.
+    Used only for optional composite generation. Regression uses the shared
+    extractor's complete raw columns and anomalies() directly.
     """
     n_level = variable.shape[1]
     n_lat = latitude_slice.stop - latitude_slice.start
     n_lon = variable.shape[-1]
-    selected = np.empty((n_level, n_lon, event_times.size, n_lat), dtype=np.float32)
+    selected = np.empty((n_level, n_lon, event_times.size, n_lat), dtype=float)
     for level in range(n_level):
         print(f"Reading {variable.name}: level {level + 1}/{n_level}", flush=True)
-        field = np.ma.asarray(variable[time_slice, level, latitude_slice, :],
+        field = np.ma.asarray(variable[event_times, level, latitude_slice, :],
                               dtype=np.float32).filled(np.nan)
-        field -= np.nanmean(field, axis=(0, 2), keepdims=True)
-        for event, (time_index, lon_index) in enumerate(zip(event_times, event_longitudes)):
-            frame = field[time_index - time_slice.start]
+        field[~np.isfinite(field)] = np.nan
+        field = field.astype(float) - reference[level][None, :, None]
+        for event, lon_index in enumerate(event_longitudes):
+            frame = field[event]
             centered = np.roll(frame, shift=n_lon // 2 - lon_index, axis=-1)
             selected[level, :, event, :] = centered.T
     return selected
+
+
+def event_column_indices(data, predictor, event_days):
+    """Preserve the catalogue's event order and repeated-date weighting."""
+    days = data[f"{predictor}_day"]
+    left = np.searchsorted(days, event_days, side="left")
+    right = np.searchsorted(days, event_days, side="right")
+    return np.concatenate([np.arange(a, b) for a, b in zip(left, right)])
 
 
 def smooth_composite(values, longitude_step, width_degrees):
@@ -296,6 +301,13 @@ def plot_prediction_verification(prediction, composite, component):
 # ====================================================
 
 events = np.genfromtxt(event_file, delimiter=",", names=True, dtype=np.int64, ndmin=1)
+if not np.isfinite(ridge_alpha) or ridge_alpha <= 0:
+    raise ValueError("Ridge penalty must be positive and finite.")
+if not generate_composites:
+    for name in ("w", "Q", "LW", "SW", "plev"):
+        path = composite_dir / ("plev.txt" if name == "plev" else f"{name}_composite.txt")
+        if not path.is_file():
+            raise FileNotFoundError(f"Saved-composite verification requires {path}.")
 if events.size == 0 or events.dtype.names != ("time_idx", "lon_idx"):
     raise ValueError("The event CSV must contain time_idx,lon_idx and at least one event.")
 olr_time_idx = events["time_idx"]
@@ -303,127 +315,87 @@ olr_lon_idx = events["lon_idx"]
 
 with nc.Dataset(olr_file) as dataset:
     olr_days = calendar_days(dataset.variables["time"])
+    if np.any(np.diff(olr_days) <= np.timedelta64(0, "D")):
+        raise ValueError("OLR daily timestamps must be unique and strictly increasing.")
     olr_days = olr_days[(olr_days >= event_start) & (olr_days <= event_end)]
     olr_lon = np.asarray(dataset.variables["lon"][:], dtype=float)
+if olr_lon.ndim != 1 or not np.isfinite(olr_lon).all():
+    raise ValueError("OLR longitude coordinates must be finite and one-dimensional.")
 if (np.any(olr_time_idx < 0) or np.any(olr_time_idx >= olr_days.size)
         or np.any(olr_lon_idx < 0) or np.any(olr_lon_idx >= olr_lon.size)):
     raise ValueError("Event indices fall outside the selected OLR dates or longitude grid.")
 event_days = olr_days[olr_time_idx]
 event_lon_values = olr_lon[olr_lon_idx]  # Never apply OLR indices directly to ERA5!
 
-with nc.Dataset(w_file) as dataset:
-    w_days = calendar_days(dataset.variables["time"])
-    era5_lon = np.asarray(dataset.variables["lon"][:], dtype=float)
-    era5_lat = np.asarray(dataset.variables["lat"][:], dtype=float)
-    pressure_levels = np.asarray(dataset.variables["plev"][:], dtype=float)
-    if dataset.variables["w"].dimensions != ("time", "plev", "lat", "lon"):
-        raise ValueError("Expected w(time, plev, lat, lon).")
+# Use exactly the same reader, validation, daily intersection, complete-column
+# masks, and annual reference statistics as both all-date workflows. Only the
+# retained regression dates differ; reference means still use all shared dates.
+columns = extract_columns(
+    start=event_start, end=event_end, bound=latitude_bound, chunk_size=chunk_days,
+    sources={"Q": humidity_file, "w": w_file, "heat": heating_file},
+    sample_days=event_days,
+)
+shared_events = np.isin(event_days, columns["days"])
+if not shared_events.all():
+    print(f"Skipping {np.count_nonzero(~shared_events)} events without a shared daily record.", flush=True)
+events = events[shared_events]
+olr_time_idx = olr_time_idx[shared_events]
+olr_lon_idx = olr_lon_idx[shared_events]
+event_days = event_days[shared_events]
+event_lon_values = event_lon_values[shared_events]
+if not events.size:
+    raise ValueError("No events fall on shared ERA5/CloudSat dates.")
 
-# Q is on the same ERA5 grid. Check this before reusing the w event mapping.
-with nc.Dataset(humidity_file) as dataset:
-    if dataset.variables["Q"].dimensions != ("time", "plev", "lat", "lon"):
-        raise ValueError("Expected Q(time, plev, lat, lon).")
-    if not np.array_equal(calendar_days(dataset.variables["time"]), w_days):
-        raise ValueError("Humidity and w must have the same calendar dates.")
-    for coordinate, expected in (("lon", era5_lon), ("lat", era5_lat),
-                                 ("plev", pressure_levels)):
-        actual = np.asarray(dataset.variables[coordinate][:], dtype=float)
-        if actual.shape != expected.shape or not np.allclose(actual, expected):
-            raise ValueError(f"Humidity and w must share the {coordinate} grid.")
-
-with nc.Dataset(heating_file) as dataset:
-    heating_days = calendar_days(dataset.variables["time"])
-    heating_lon = np.asarray(dataset.variables["longitude"][:], dtype=float)
-    heating_lat = np.asarray(dataset.variables["latitude"][:], dtype=float)
-    heating_levels = np.asarray(dataset.variables["lev"][:], dtype=float)
-    for name in ("QLW", "QSW"):
-        if dataset.variables[name].dimensions != ("time", "lev", "latitude", "longitude"):
-            raise ValueError(f"Expected {name}(time, lev, latitude, longitude).")
-
-# OLR may have a different grid. ERA5 and heating columns must share a grid
-# with each other, so each regression pair represents the same atmosphere.
-w_lat_indices = np.where(np.abs(era5_lat) <= latitude_bound)[0]
-heating_lat_indices = np.where(np.abs(heating_lat) <= latitude_bound)[0]
-if w_lat_indices.size == 0 or heating_lat_indices.size == 0:
-    raise ValueError("No target latitudes fall inside the requested band.")
-if (not np.array_equal(np.diff(w_lat_indices), np.ones(w_lat_indices.size - 1))
-        or not np.array_equal(np.diff(heating_lat_indices), np.ones(heating_lat_indices.size - 1))):
-    raise ValueError("Selected latitude rows must be contiguous.")
-if (era5_lon.shape != heating_lon.shape
-        or not np.allclose(era5_lon % 360, heating_lon % 360)
-        or w_lat_indices.size != heating_lat_indices.size
-        or not np.allclose(era5_lat[w_lat_indices], heating_lat[heating_lat_indices])
-        or pressure_levels.shape != heating_levels.shape
-        or not np.allclose(pressure_levels, heating_levels)):
-    raise ValueError("ERA5 and CloudSat must share longitude, latitude, and pressure grids.")
-
+era5_lon = columns["longitudes"]
+pressure_levels = columns["plev"]
 longitude_step = era5_lon[1] - era5_lon[0]
-if (longitude_step <= 0 or not np.allclose(np.diff(era5_lon), longitude_step)
-        or not np.isclose(longitude_step * era5_lon.size, 360)):
-    raise ValueError("Target longitude must be an ascending, evenly spaced global grid.")
-
-# Match calendar dates separately, rather than assuming identical time origins.
-w_period = np.where((w_days >= event_start) & (w_days <= event_end))[0]
-heating_period = np.where((heating_days >= event_start) & (heating_days <= event_end))[0]
-for label, days, selected_period in (
-    ("ERA5", w_days, w_period), ("CloudSat", heating_days, heating_period),
-):
-    if (selected_period.size != olr_days.size
-            or not np.array_equal(days[selected_period], olr_days)
-            or not np.all(np.diff(days).astype("timedelta64[D]") > np.timedelta64(0, "D"))):
-        raise ValueError(f"{label} must cover the OLR analysis dates in increasing order.")
-
-w_time_idx = np.searchsorted(w_days, event_days)
-heating_time_idx = np.searchsorted(heating_days, event_days)
+shared_time_idx = np.searchsorted(columns["days"], event_days)
+w_time_idx, q_time_idx, heating_time_idx = columns["time_indices"][shared_time_idx].T
 w_lon_idx = nearest_longitude(event_lon_values, era5_lon)
+with nc.Dataset(w_file) as dataset:
+    era5_lat = np.asarray(dataset["lat"][:], dtype=float)
+with nc.Dataset(heating_file) as dataset:
+    heating_lon = np.asarray(dataset["longitude"][:], dtype=float)
+    heating_lat = np.asarray(dataset["latitude"][:], dtype=float)
 heating_lon_idx = nearest_longitude(event_lon_values, heating_lon)
-w_time_slice = slice(int(w_period[0]), int(w_period[-1]) + 1)
-heating_time_slice = slice(int(heating_period[0]), int(heating_period[-1]) + 1)
+w_lat_indices = np.flatnonzero(np.abs(era5_lat) <= latitude_bound)
+heating_lat_indices = np.flatnonzero(np.abs(heating_lat) <= latitude_bound)
 w_lat_slice = slice(int(w_lat_indices[0]), int(w_lat_indices[-1]) + 1)
 heating_lat_slice = slice(int(heating_lat_indices[0]), int(heating_lat_indices[-1]) + 1)
-
-print(f"Loaded {events.size} events from {event_file}", flush=True)
+references = {name: reference_mean(columns, name, columns["years"])
+              for name in ("w", "Q", "LW", "SW")}
+source_units = json.loads(str(columns["units_json"]))
+print(f"Loaded {events.size} shared-date events from {event_file}", flush=True)
 print(f"First OLR event: index {olr_lon_idx[0]}, {event_lon_values[0]:g} degrees; "
       f"nearest ERA5 index {w_lon_idx[0]}, {era5_lon[w_lon_idx[0]]:g} degrees", flush=True)
 
 
 # ====================================================
-# 4. Read the shared radiative-heating anomalies
+# 4. Reuse the common composites, or explicitly regenerate them
 # ====================================================
-
-with nc.Dataset(heating_file) as dataset:
-    LW_selected = event_anomalies(dataset.variables["QLW"], heating_time_slice,
-                                  heating_lat_slice, heating_time_idx, heating_lon_idx)
-    SW_selected = event_anomalies(dataset.variables["QSW"], heating_time_slice,
-                                  heating_lat_slice, heating_time_idx, heating_lon_idx)
-heating_valid = np.all(np.isfinite(LW_selected) & np.isfinite(SW_selected), axis=0)
 
 if generate_composites:
     composite_dir.mkdir(parents=True, exist_ok=True)
-    # Pool finite event/latitude values, then smooth only the composite longitude
-    # axis. The complete-column mask and regression samples remain unsmoothed.
-    LW_composite = smooth_composite(
-        np.nanmean(LW_selected, axis=(2, 3), dtype=np.float64),
-        longitude_step, composite_smoothing_degrees)
-    SW_composite = smooth_composite(
-        np.nanmean(SW_selected, axis=(2, 3), dtype=np.float64),
-        longitude_step, composite_smoothing_degrees)
     smoothing_cells = max(1, int(round(composite_smoothing_degrees / longitude_step)))
     composite_header = (
         f"Events: {event_file}; {event_start} through {event_end}; {events.size} events.\n"
-        "Time-zonal mean removed at each pressure/latitude; finite event/latitude mean.\n"
+        "Time-zonal mean removed using all shared daily records at each pressure/latitude; "
+        "finite event/latitude mean.\n"
         f"Longitude smoothing: {composite_smoothing_degrees:g} degrees ({smoothing_cells} grid cells); "
         "periodic finite-value moving average.\n"
         f"Rows: pressure levels; columns: relative longitude, zero at index {era5_lon.size // 2}.")
-    np.savetxt(composite_dir / "LW_composite.txt", LW_composite,
-               header="Longwave heating anomaly (K/day).\n" + composite_header)
-    np.savetxt(composite_dir / "SW_composite.txt", SW_composite,
-               header="Shortwave heating anomaly (K/day).\n" + composite_header)
+    with nc.Dataset(heating_file) as dataset:
+        for component in ("LW", "SW"):
+            selected = event_anomalies(dataset[f"Q{component}"], heating_lat_slice,
+                                       heating_time_idx, heating_lon_idx, references[component])
+            composite = smooth_composite(np.nanmean(selected, axis=(2, 3), dtype=np.float64),
+                                         longitude_step, composite_smoothing_degrees)
+            np.savetxt(composite_dir / f"{component}_composite.txt", composite,
+                       header=f"{component} heating anomaly (K/day).\n" + composite_header)
+            del selected
     np.savetxt(composite_dir / "plev.txt", pressure_levels, header="Pressure levels (Pa).")
-    print(f"Saved LW/SW composites and pressure levels to {composite_dir}", flush=True)
-else:
-    LW_composite = np.loadtxt(composite_dir / "LW_composite.txt")
-    SW_composite = np.loadtxt(composite_dir / "SW_composite.txt")
+LW_composite = np.loadtxt(composite_dir / "LW_composite.txt")
+SW_composite = np.loadtxt(composite_dir / "SW_composite.txt")
 composite_pressure = np.loadtxt(composite_dir / "plev.txt")
 expected_shape = (pressure_levels.size, era5_lon.size)
 if (LW_composite.shape != expected_shape or SW_composite.shape != expected_shape
@@ -493,55 +465,70 @@ for predictor_name, predictor_file in (("w", w_file), ("Q", humidity_file)):
         writer = csv.writer(stream)
         writer.writerow(("date", "olr_time_idx", "olr_lon_idx", "olr_longitude",
                          "era5_time_idx", "era5_lon_idx", "era5_longitude",
-                         "cloudsat_time_idx", "cloudsat_lon_idx", "cloudsat_longitude"))
+                         "cloudsat_time_idx", "cloudsat_lon_idx", "cloudsat_longitude",
+                         "humidity_time_idx"))
         writer.writerows(zip(event_days.astype(str), olr_time_idx, olr_lon_idx, event_lon_values,
                              w_time_idx, w_lon_idx, era5_lon[w_lon_idx],
-                             heating_time_idx, heating_lon_idx, heating_lon[heating_lon_idx]))
+                             heating_time_idx, heating_lon_idx, heating_lon[heating_lon_idx], q_time_idx))
 
-    # Read this predictor only; Q uses the verified, identical ERA5 grid.
-    with nc.Dataset(predictor_file) as dataset:
-        variable = dataset.variables[predictor_name]
-        predictor_units = getattr(variable, "units", "m s-1" if predictor_name == "w" else "kg kg-1")
-        predictor_selected = event_anomalies(variable, w_time_slice, w_lat_slice,
-                                             w_time_idx, w_lon_idx)
-
+    predictor_units = source_units[predictor_name]
     if generate_composites:
+        with nc.Dataset(predictor_file) as dataset:
+            predictor_selected = event_anomalies(
+                dataset[predictor_name], w_lat_slice,
+                w_time_idx if predictor_name == "w" else q_time_idx,
+                w_lon_idx, references[predictor_name])
         np.savetxt(composite_dir / f"{predictor_name}_composite.txt",
                    smooth_composite(np.nanmean(predictor_selected, axis=(2, 3), dtype=np.float64),
                                     longitude_step, composite_smoothing_degrees),
                    header=f"{predictor_name} anomaly ({predictor_units}).\n" + composite_header)
         print(f"Saved {predictor_name} composite to {composite_dir}", flush=True)
+        del predictor_selected
 
-    # Keep separate masks: missing Q must not remove any profiles from the w fit.
-    valid_columns = heating_valid & np.all(np.isfinite(predictor_selected), axis=0)
-    predictor_valid = predictor_selected[:, valid_columns]
-    LW_valid = LW_selected[:, valid_columns]
-    SW_valid = SW_selected[:, valid_columns]
-    del predictor_selected
+    # The shared extractor already applied separate complete-profile masks.
+    # Repeat columns for repeated catalogue dates, preserving event weighting.
+    indices = event_column_indices(columns, predictor_name, event_days)
+    event_columns = dict(columns)
+    for name in ("X", "LW", "SW", "day", "lat", "lon"):
+        event_columns[f"{predictor_name}_{name}"] = columns[f"{predictor_name}_{name}"][indices]
+    arrays, means = anomalies(event_columns, predictor_name, columns["years"])
+    predictor_valid, LW_valid, SW_valid = (arrays[name].T for name in ("X", "LW", "SW"))
     if predictor_valid.shape[1] < 2:
         raise ValueError(f"{predictor_name}: fewer than two complete, collocated profiles.")
     profile_count = predictor_valid.shape[1]
     print(f"{predictor_name}: fitting {profile_count:,} profiles at {pressure_levels.size} levels "
           f"in {predictor_units}.", flush=True)
 
-    # These are two separate regressions, not a combined w-and-humidity model.
-    LW_model = Ridge(alpha=ridge_alpha, solver="svd", fit_intercept=True)
-    SW_model = Ridge(alpha=ridge_alpha, solver="svd", fit_intercept=True)
-    LW_model.fit(predictor_valid.T, LW_valid.T)
-    SW_model.fit(predictor_valid.T, SW_valid.T)
-    J_LW = LW_model.coef_
-    J_SW = SW_model.coef_
+    # Use the primary all-date fit's scaler; retain the event workflow's fixed alpha.
+    scaling_strategy = "standardized_fixed" if standardize_predictors else "native_fixed"
+    LW_model = fit_regression(predictor_valid.T, LW_valid.T, scaling_strategy, ridge_alpha)
+    SW_model = fit_regression(predictor_valid.T, SW_valid.T, scaling_strategy, ridge_alpha)
+    J_LW, intercept_LW, _, _ = native_parameters(LW_model)
+    J_SW, intercept_SW, _, _ = native_parameters(SW_model)
 
     np.savetxt(output_dir / "Jacob_LW.txt", J_LW)
     np.savetxt(output_dir / "Jacob_SW.txt", J_SW)
     np.savetxt(output_dir / "plev.txt", pressure_levels)
-    np.savetxt(output_dir / "intercept_LW.txt", LW_model.intercept_)
-    np.savetxt(output_dir / "intercept_SW.txt", SW_model.intercept_)
+    np.savetxt(output_dir / "intercept_LW.txt", intercept_LW)
+    np.savetxt(output_dir / "intercept_SW.txt", intercept_SW)
+    for component, model in (("LW", LW_model), ("SW", SW_model)):
+        jacobian, intercept, scaler_mean, scaler_scale = native_parameters(model)
+        np.savez_compressed(
+            output_dir / f"fit_{component}.npz", jacobian=jacobian, intercept=intercept,
+            scaler_mean=scaler_mean, scaler_scale=scaler_scale,
+            predictor_reference=means[predictor_name], heating_reference=means[component],
+            reference_years=columns["years"], latitudes=columns["latitudes"],
+            plev=pressure_levels, n_samples=profile_count, alpha=ridge_alpha)
     with (output_dir / "fit_info.txt").open("w") as stream:
         stream.write(f"Predictor: {predictor_name}\nUnits: {predictor_units}\n")
         stream.write(f"Ridge alpha: {ridge_alpha}\nComplete profiles: {profile_count}\n")
+        stream.write(f"Standardize predictors: {standardize_predictors}\n")
+        stream.write("Reference: all shared daily records in the fitting period; "
+                     "time-zonal mean per pressure/latitude.\n")
+        stream.write(f"Reference years: {','.join(str(y) for y in columns['years'])}\n")
+        stream.write("Event dates repeat once per catalogue entry; no held-out split or alpha tuning.\n")
         stream.write("Composite prediction uses the Jacobian without the fitted intercept.\n")
-    del predictor_valid, LW_valid, SW_valid
+    del predictor_valid, LW_valid, SW_valid, arrays, event_columns
 
     # Use the matching saved w_composite.txt or Q_composite.txt for verification.
     predictor_composite = np.loadtxt(composite_dir / f"{predictor_name}_composite.txt")

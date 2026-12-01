@@ -1,19 +1,24 @@
-"""Check longitude mapping and the notebook-to-script Jacobian workflow."""
+"""Check shared daily preprocessing with event-selected regression samples."""
 
 import ast
 import contextlib
 import csv
 import io
 from pathlib import Path
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import netCDF4 as nc
 import numpy as np
 from sklearn.linear_model import Ridge
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "select_valid_column.py"
+sys.path.insert(0, str(SCRIPT.parent))
 
 
 class CoordinateTests(unittest.TestCase):
@@ -39,6 +44,12 @@ class CoordinateTests(unittest.TestCase):
         indices = self.functions["nearest_longitude"](
             np.array([359.9, -90.1, -179.9, 360.1]), target)
         np.testing.assert_array_equal(indices, [0, 3, 2, 0])
+
+    def test_event_columns_preserve_catalogue_order_and_repeated_dates(self):
+        days = np.repeat(np.arange("2006-01-01", "2006-01-04", dtype="datetime64[D]"), 2)
+        events = np.array(["2006-01-03", "2006-01-01", "2006-01-03"], dtype="datetime64[D]")
+        indices = self.functions["event_column_indices"]({"w_day": days}, "w", events)
+        np.testing.assert_array_equal(indices, [4, 5, 0, 1, 4, 5])
 
     def test_metrics_use_only_matching_finite_pairs(self):
         observed = np.array([1.0, 3.0, np.nan, 5.0])
@@ -147,7 +158,7 @@ class WorkflowTests(unittest.TestCase):
         ):
             np.savetxt(self.composites / f"{name}.txt", values)
 
-    def run_analysis(self, **settings):
+    def run_analysis(self, *, save_figures=False, **settings):
         setup, analysis = SCRIPT.read_text().split(
             "# 3. Read event indices and map them to the physical data grids\n", 1)
         namespace = {"__file__": str(SCRIPT)}
@@ -159,16 +170,20 @@ class WorkflowTests(unittest.TestCase):
                          event_start=np.datetime64("2006-01-01", "D"),
                          event_end=np.datetime64("2006-01-08", "D"))
         namespace.update(settings)
-        with contextlib.redirect_stdout(io.StringIO()):
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            if not save_figures:
+                stack.enter_context(mock.patch("matplotlib.figure.Figure.savefig"))
             exec(compile(analysis, str(SCRIPT), "exec"), namespace)
         return namespace
 
-    def test_end_to_end_matches_notebook_regression_and_writes_all_figures(self):
+    def test_end_to_end_matches_shared_scaling_and_writes_all_figures(self):
         for name in ("LW_composite", "SW_composite", "w_composite", "Q_composite", "plev"):
             (self.composites / f"{name}.txt").unlink()
-        result = self.run_analysis()
+        result = self.run_analysis(generate_composites=True, save_figures=True)
         centered = []
         for data in (self.w, self.q, self.lw, self.sw):
+            data = data.astype(float)
             anomaly = data - np.nanmean(data, axis=(0, -1), keepdims=True)
             samples = [np.roll(anomaly[time], 16 - lon * 4, axis=-1)
                        for time, lon in self.rows]
@@ -187,10 +202,18 @@ class WorkflowTests(unittest.TestCase):
                           & np.isfinite(centered[3]), axis=0)
             directory = self.root / "output" / predictor_name / "event_selected" / "k=1~13"
             for name, heating in zip(("LW", "SW"), centered[2:]):
-                model = Ridge(alpha=1, solver="svd").fit(predictor[:, mask].T,
-                                                        heating[:, mask].T)
+                model = make_pipeline(StandardScaler(), Ridge(alpha=1, solver="svd"))
+                model.fit(predictor[:, mask].T, heating[:, mask].T)
+                expected = model[-1].coef_ / model[0].scale_[None, :]
                 actual = np.loadtxt(directory / f"Jacob_{name}.txt")
-                np.testing.assert_allclose(actual, model.coef_, atol=2e-5, rtol=2e-5)
+                np.testing.assert_allclose(actual, expected, atol=1e-10, rtol=1e-10)
+                intercept = np.loadtxt(directory / f"intercept_{name}.txt")
+                np.testing.assert_allclose(
+                    predictor[:, mask].T @ actual.T + intercept,
+                    model.predict(predictor[:, mask].T), atol=1e-12)
+                with np.load(directory / f"fit_{name}.npz") as saved:
+                    np.testing.assert_allclose(saved["scaler_scale"], model[0].scale_)
+                    np.testing.assert_array_equal(saved["reference_years"], [2006])
                 composite = np.loadtxt(self.composites / f"{predictor_name}_composite.txt")
                 prediction = np.loadtxt(directory / f"{name}_prediction.txt")
                 np.testing.assert_allclose(prediction, actual @ composite)
@@ -215,19 +238,47 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("humidity", result["fig"].axes[0].get_xlabel())
         self.assertIn("kg kg", result["fig"].axes[-1].get_xlabel())
 
-    def test_existing_composites_are_reused_when_generation_is_disabled(self):
+    def test_existing_composites_are_reused_by_default(self):
         paths = [self.composites / f"{name}.txt"
                  for name in ("LW_composite", "SW_composite", "w_composite", "Q_composite", "plev")]
         original = {path: path.read_bytes() for path in paths}
-        self.run_analysis(generate_composites=False)
+        result = self.run_analysis()
+        self.assertFalse(result["generate_composites"])
         for path, content in original.items():
             self.assertEqual(path.read_bytes(), content)
 
-    def test_missing_target_date_is_rejected_before_fitting(self):
+    def test_repeated_event_dates_keep_weighting_and_composite_centering(self):
+        self.rows = np.array([[3, 3], [1, 0], [3, 6], [6, 7]])
+        np.savetxt(self.root / "events.csv", self.rows, delimiter=",", fmt="%d",
+                   header="time_idx,lon_idx", comments="")
+        result = self.run_analysis(generate_composites=True)
+        np.testing.assert_array_equal(result["olr_time_idx"], self.rows[:, 0])
+        w_anomaly = self.w.astype(float) - np.nanmean(self.w.astype(float), axis=(0, 3), keepdims=True)
+        lw_anomaly = self.lw.astype(float) - np.nanmean(self.lw.astype(float), axis=(0, 3), keepdims=True)
+        centered = [np.roll(w_anomaly[t], 16 - lon * 4, axis=-1) for t, lon in self.rows]
+        np.testing.assert_allclose(np.loadtxt(self.composites / "w_composite.txt"),
+                                   np.nanmean(centered, axis=(0, 2)), atol=1e-12)
+        times = self.rows[:, 0]
+        valid = np.all(np.isfinite(self.w[times]) & np.isfinite(self.lw[times])
+                       & np.isfinite(self.sw[times]), axis=1)
+        X = w_anomaly[times].transpose(0, 2, 3, 1)[valid]
+        Y = lw_anomaly[times].transpose(0, 2, 3, 1)[valid]
+        model = make_pipeline(StandardScaler(), Ridge(alpha=1, solver="svd")).fit(X, Y)
+        directory = self.root / "output/w/event_selected/k=1~13"
+        np.testing.assert_allclose(np.loadtxt(directory / "Jacob_LW.txt"),
+                                   model[-1].coef_ / model[0].scale_[None, :], atol=1e-12)
+        with np.load(directory / "fit_LW.npz") as saved:
+            self.assertEqual(int(saved["n_samples"]), int(valid.sum()))
+
+    def test_missing_non_event_date_is_excluded_from_reference(self):
         with nc.Dataset(self.root / "heating.nc", "a") as dataset:
             dataset.variables["time"][-1] = 9
-        with self.assertRaisesRegex(ValueError, "CloudSat must cover"):
-            self.run_analysis()
+        result = self.run_analysis()
+        np.testing.assert_array_equal(result["columns"]["days"],
+                                      np.arange("2006-01-01", "2006-01-08", dtype="datetime64[D]"))
+        for name, values in (("w", self.w), ("Q", self.q), ("LW", self.lw), ("SW", self.sw)):
+            np.testing.assert_allclose(result["references"][name],
+                                       np.nanmean(values[:7].astype(float), axis=(0, 3)), atol=1e-12)
 
     def test_out_of_bounds_olr_index_is_rejected(self):
         np.savetxt(self.root / "events.csv", [[1, 8]], delimiter=",", fmt="%d",
@@ -235,17 +286,77 @@ class WorkflowTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "outside the selected OLR"):
             self.run_analysis()
 
-    def test_humidity_dates_must_match_w(self):
+    def test_missing_humidity_event_date_is_skipped_using_calendar_days(self):
         with nc.Dataset(self.root / "Q.nc", "a") as dataset:
-            dataset.variables["time"][-1] += 1
-        with self.assertRaisesRegex(ValueError, "Humidity and w must have the same calendar dates"):
-            self.run_analysis()
+            # Remove Jan 2 from Q while retaining an ascending daily coordinate.
+            dataset.variables["time"][1:] += 1
+        result = self.run_analysis()
+        np.testing.assert_array_equal(result["olr_time_idx"], [3, 6])
+        np.testing.assert_array_equal(result["w_time_idx"], [3, 6])
+        np.testing.assert_array_equal(result["q_time_idx"], [2, 5])
+        self.assertNotIn(np.datetime64("2006-01-02"), result["columns"]["days"])
 
     def test_humidity_pressure_grid_must_match_w(self):
         with nc.Dataset(self.root / "Q.nc", "a") as dataset:
             dataset.variables["plev"][0] += 100
         with self.assertRaisesRegex(ValueError, "Humidity and w must share the plev grid"):
             self.run_analysis()
+
+    def test_infinity_does_not_contaminate_reference_and_zero_heating_is_valid(self):
+        self.w[1, 1, 2, 5] = np.inf
+        self.sw[1, :, 0, 10] = 0.
+        with nc.Dataset(self.root / "w.nc", "a") as dataset:
+            dataset["w"][1, 1, 2, 5] = np.inf
+        with nc.Dataset(self.root / "heating.nc", "a") as dataset:
+            dataset["QSW"][1, :, 0, 10] = 0.
+        result = self.run_analysis()
+        finite_w = np.where(np.isfinite(self.w), self.w, np.nan).astype(float)
+        np.testing.assert_allclose(result["references"]["w"],
+                                   np.nanmean(finite_w, axis=(0, 3)), atol=1e-12)
+        for name, values in (("w", self.w), ("Q", self.q)):
+            selected = [1, 3, 6]
+            valid = np.all(np.isfinite(values[selected]) & np.isfinite(self.lw[selected])
+                           & np.isfinite(self.sw[selected]), axis=1)
+            self.assertEqual(result["columns"][f"{name}_X"].shape[0], int(valid.sum()))
+            columns = result["columns"]
+            zero_column = ((columns[f"{name}_day"] == np.datetime64("2006-01-02"))
+                           & (columns[f"{name}_lat"] == 0) & (columns[f"{name}_lon"] == 10))
+            self.assertEqual(zero_column.sum(), 1)
+            np.testing.assert_array_equal(columns[f"{name}_SW"][zero_column], np.zeros((1, 3)))
+
+    def test_duplicate_daily_records_are_rejected(self):
+        with nc.Dataset(self.root / "heating.nc", "a") as dataset:
+            dataset["time"][2] = dataset["time"][1]
+        with self.assertRaisesRegex(ValueError, "daily timestamps must be unique"):
+            self.run_analysis()
+
+    def test_masked_time_is_rejected(self):
+        with nc.Dataset(self.root / "Q.nc", "a") as dataset:
+            dataset["time"][1] = np.ma.masked
+        with self.assertRaisesRegex(ValueError, "Time coordinates must not be missing"):
+            self.run_analysis()
+
+    def test_unit_metadata_is_validated(self):
+        with nc.Dataset(self.root / "Q.nc", "a") as dataset:
+            dataset["Q"].units = "g/kg"
+        with self.assertRaisesRegex(ValueError, "expected kg/kg"):
+            self.run_analysis()
+
+    def test_pressure_must_be_increasing(self):
+        with nc.Dataset(self.root / "w.nc", "a") as dataset:
+            dataset["plev"][0] = 60000.
+        with self.assertRaisesRegex(ValueError, "Pressure must be finite, strictly increasing"):
+            self.run_analysis()
+
+    def test_native_scaling_remains_available(self):
+        result = self.run_analysis(standardize_predictors=False)
+        data = result["columns"]
+        arrays, _ = result["anomalies"](data, "Q", data["years"])
+        for component in ("LW", "SW"):
+            expected = Ridge(alpha=1, solver="svd").fit(arrays["X"], arrays[component])
+            directory = self.root / "output/Q/event_selected/k=1~13"
+            np.testing.assert_allclose(np.loadtxt(directory / f"Jacob_{component}.txt"),
+                                       expected.coef_, atol=1e-12)
 
 
 if __name__ == "__main__":

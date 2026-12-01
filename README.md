@@ -47,8 +47,9 @@ The individual legacy steps are:
 
 1. **OLR → event CSVs:** `KW_selection.py`.
 2. **Events + ERA5 + CloudSat → Jacobians:** `select_valid_column.py`.
-   By default it also generates matching LW/SW/w/Q composite text files for
-   verification. Set `generate_composites=False` to reuse existing composites.
+   It shares the all-date column preparation and predictor standardization,
+   retaining event-based sampling and its fixed Ridge penalty. By default it
+   reuses existing composites; set `generate_composites=True` to regenerate them.
 3. **Jacobians → modal coefficients:** `calc_kuang_coefficients.py`.
 
 The approaches keep separate output subfolders:
@@ -366,19 +367,34 @@ $$
 
 OLR may have a different longitude grid. ERA5 velocity, humidity, and CloudSat
 must share pressure levels, longitudes, and selected latitude rows. Their
-analysis dates must match OLR in increasing order; dates are matched rather
-than assuming identical time origins.
+daily timestamps must be unique and increasing. The script uses their shared
+calendar days, allowing missing dates and different time-of-day labels. Events
+without a shared daily record are skipped; original OLR catalogue indices remain
+unchanged, and velocity/humidity/heating retain separate source time indices.
 
-`event_anomalies()` reads one pressure level at a time, converts masked values
-to NaN, and removes the time–longitude mean at each level/latitude. At each
-event date it rolls the entire longitude field so the event is at index
-`n_lon // 2`. Regression uses no temporal lag stack or spatial smoothing.
+The script imports `extract_columns()`, `anomalies()`, `reference_mean()`,
+`calendar_days()`, `fit_regression()`, and `native_parameters()` from the shared
+all-date implementation. Extraction reads eight shared dates per chunk, converts
+masked/infinite values to NaN, validates units and grids, and keeps a column only
+when the current predictor, LW, and SW are finite at every level. Separate
+predictor masks retain valid zero heating. Reference sums use float64 and every
+shared day in the fitting period, including non-event days; reference means are
+computed separately at each pressure and latitude. Anomalies use float64.
+
+Only event dates contribute regression samples. Each event retains every valid
+longitude/latitude column on its date. Multiple catalogue entries on a date
+repeat those columns, preserving event weighting. Optional composite generation
+uses `event_anomalies()` to subtract the same shared-day reference and roll each
+event longitude to index `n_lon // 2`. Rolling the full longitude grid only
+permutes regression samples, so fitting directly uses native-grid columns.
+Regression uses no temporal lag stack or spatial smoothing. The event script
+streams its selected columns directly; the all-date workflows' raw caches remain
+separate.
 
 | Variable | Shape | Role |
 | --- | --- | --- |
-| `LW_selected`, `SW_selected`, `predictor_selected` | `(L, N_lon, N_event, N_lat)` | Event-centered float32 anomalies; `L` is the pressure-level count. |
-| `heating_valid` | `(N_lon, N_event, N_lat)` | Both LW and SW finite at every pressure level. |
-| `valid_columns` | `(N_lon, N_event, N_lat)` | Complete heating and current predictor profiles. Humidity gaps do not remove velocity samples. |
+| `columns` | Dictionary of raw columns, dates, coordinates, annual sums/counts | Shared preprocessing output, retaining regression columns only on event dates. |
+| `predictor_selected` | `(L, N_lon, N_event, N_lat)` | Float64 event-centered anomalies, allocated only for optional composite generation. |
 | `predictor_valid`, `LW_valid`, `SW_valid` | `(L, N)` | Complete columns; each longitude/event/latitude combination becomes a sample. |
 | `J_LW`, `J_SW` | `(L, L)` | Rows: output heating levels; columns: input predictor levels. |
 | `relative_lon` | `(N_lon,)` | `(arange(N_lon) - N_lon // 2) * dlon`, degrees. |
@@ -387,29 +403,36 @@ event date it rolls the entire longitude field so the event is at index
 ### Regression and unit scaling
 
 For each predictor (`w`, `Q`), fit separate LW/SW models with
-`Ridge(alpha=1.0, solver="svd", fit_intercept=True)`. With samples in the rows
-of `X` and `Y`, the objective is:
+`StandardScaler()` followed by `Ridge(alpha=1.0, solver="svd", fit_intercept=True)`.
+This uses the same predictor preprocessing as the primary all-date strategy,
+with scales fitted only to the retained complete event columns. With samples in
+the rows of standardized `X` and unscaled heating anomalies `Y`, the objective is:
 
 $$
 \min_{J,b}\;\|Y-XJ^T-\mathbf{1}b^T\|_F^2+\alpha\|J\|_F^2.
 $$
 
-All complete event-centered columns enter the fit. Velocity and humidity are
+All complete event-date columns enter the fit. Velocity and humidity are
 fitted independently; their effects are not separated in a joint model.
 
 | Quantity | Units / normalization |
 | --- | --- |
-| Velocity `w` | m s⁻¹; no standardization or density weighting during regression. |
-| Specific humidity `Q` | Native kg kg⁻¹; no multiplication by 1000 or `L_v/C_p` during regression. |
+| Velocity `w` | m s⁻¹ anomalies; standardize each input level during regression; no density weighting. |
+| Specific humidity `Q` | kg kg⁻¹ anomalies; standardize each input level during regression; no multiplication by 1000 or `L_v/C_p`. |
 | Heating `QLW`, `QSW` | K day⁻¹. |
 | Velocity Jacobian | `(K day⁻¹) / (m s⁻¹)`. |
 | Humidity Jacobian | `(K day⁻¹) / (kg kg⁻¹)`; a 1 g kg⁻¹ perturbation uses `J_Q * 0.001`. |
 
-`ridge_alpha=1.0` applies in each predictor's native units. Without
-standardization, it does not impose the same relative regularization strength
-on velocity and humidity. Changing predictor units before fitting changes the
-model unless the penalty is adjusted; converting an already fitted Jacobian's
-units is a separate operation.
+`ridge_alpha=1.0` applies to standardized inputs. Set
+`standardize_predictors=False` for the native-unit fixed-penalty comparison.
+Exported Jacobian columns are divided by their fitted predictor scales, and
+intercepts are adjusted for scaler centering, so downstream calculations still
+receive native-unit matrices. `fit_LW.npz` and `fit_SW.npz` retain the reference
+means, reference years, scaler means/scales, intercepts, and sample counts.
+The event workflow retains its fixed penalty and full-period fit; it does not
+adopt year-grouped tuning or held-out evaluation. Consequently, its full-period
+reference corresponds to the all-date workflows' final refit, rather than
+their training-only evaluation references.
 
 ### Diagnostics and outputs
 
@@ -419,10 +442,11 @@ There is no training/validation event split. Generated composites use the fittin
 events; reused composites may use another catalogue. These are composite
 diagnostics rather than independent validation on held-out events.
 
-With `generate_composites=True` (the default), the script writes
+With `generate_composites=False` (the default), all three workflows read the same
+existing verification bundle. With `generate_composites=True`, the script writes
 `Files/Composites/k=1~13/{LW,SW,w,Q}_composite.txt` and `Files/Composites/k=1~13/plev.txt`. For LW, the input is
 CloudSat `QLW` in K day⁻¹. At every pressure and latitude, remove the
-time–longitude mean over `event_start` through `event_end`, select event dates,
+time–longitude mean over shared days within `event_start` through `event_end`, select event dates,
 map each OLR event longitude to the nearest target-grid longitude, and roll
 that longitude to the center. `LW_selected` then has axes
 `(level, relative longitude, event, latitude)`, so the composite is:
@@ -456,6 +480,7 @@ For a **2013–2017** composite set, set the date range to 2013-01-01 through
 2017-12-31 in both `KW_selection.py` and `select_valid_column.py`, then run them
 in that order. Rebuild the event CSV after changing the selector dates: its time
 indices refer to the chosen OLR subset. The legacy defaults remain 2006–2017.
+Enable `generate_composites=True` when generating this new composite bundle.
 The integrated `construct_radiation_parameterization.py` can then read these
 composites while still fitting its Jacobians from all complete 2013–2017 columns.
 
@@ -473,6 +498,7 @@ Data go to `Files/Jacobian/{w,Q}/event_selected/k=.../`:
 
 - `Jacob_LW.txt`, `Jacob_SW.txt`, `plev.txt`.
 - `intercept_LW.txt`, `intercept_SW.txt`, `fit_info.txt`.
+- `fit_LW.npz`, `fit_SW.npz`: native parameters, predictor scales, and daily references.
 - `event_grid_mapping.csv`, recording dates and OLR/ERA5/CloudSat indices.
 - `LW_prediction.txt`, `SW_prediction.txt`, `verification_metrics.csv`.
 

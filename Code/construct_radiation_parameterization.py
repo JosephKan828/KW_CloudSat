@@ -174,13 +174,27 @@ def field_units(variable, expected, label):
     return units or f"{expected} (assumed: source has no units attribute)"
 
 
-def extract_columns():
-    """Read all shared daily records; keep each complete column exactly once."""
+def extract_columns(*, start=None, end=None, bound=None, sources=None,
+                    chunk_size=None, sample_days=None):
+    """Read shared daily records and collect finite-column/reference statistics.
+
+    Optional sample_days limits stored columns, while reference statistics still
+    use every shared day in the requested period. The event workflow uses this
+    to share preprocessing without retaining non-event regression samples.
+    """
+    start = start_date if start is None else start
+    end = end_date if end is None else end
+    bound = latitude_bound if bound is None else bound
+    chunk_size = chunk_days if chunk_size is None else chunk_size
+    sources = {"Q": humidity_file, "w": w_file, "heat": heating_file} if sources is None else sources
+    if np.isnat(start) or np.isnat(end) or start > end:
+        raise ValueError("Choose a valid inclusive date range.")
+    if not 0 < bound <= 90 or chunk_size < 1:
+        raise ValueError("Latitude bound and chunk size must be positive.")
     parts = {p: {k: [] for k in ("X", "LW", "SW", "day", "lat", "lon")} for p in ("Q", "w")}
 
     with ExitStack() as stack:
-        datasets = {p: stack.enter_context(nc.Dataset(path)) for p, path in
-                    (("Q", humidity_file), ("w", w_file), ("heat", heating_file))}
+        datasets = {p: stack.enter_context(nc.Dataset(path)) for p, path in sources.items()}
         w, q, heat = datasets["w"], datasets["Q"], datasets["heat"]
         lon = np.asarray(w["lon"][:], dtype=float)
         lat = np.asarray(w["lat"][:], dtype=float)
@@ -192,9 +206,9 @@ def extract_columns():
         if (plev.ndim != 1 or plev.size < 2 or not np.isfinite(plev).all()
                 or not np.all(np.diff(plev) > 0)):
             raise ValueError("Pressure must be finite, strictly increasing, and in Pa.")
-        wi, wlat_slice = selected_latitudes(lat, latitude_bound)
+        wi, wlat_slice = selected_latitudes(lat, bound)
         hlat = np.asarray(heat["latitude"][:], dtype=float)
-        hi, hlat_slice = selected_latitudes(hlat, latitude_bound)
+        hi, hlat_slice = selected_latitudes(hlat, bound)
         for coord, expected in (("lon", lon), ("lat", lat), ("plev", plev)):
             actual = np.asarray(q[coord][:], dtype=float)
             if actual.shape != expected.shape or not np.allclose(actual, expected):
@@ -211,7 +225,7 @@ def extract_columns():
                 raise ValueError(f"{label}: daily timestamps must be unique and strictly increasing.")
             source_days[label] = dates
         days = source_days["w"]
-        days = days[(days >= start_date) & (days <= end_date)]
+        days = days[(days >= start) & (days <= end)]
         for label in ("Q", "heat"):
             days = np.intersect1d(days, source_days[label])
         if not days.size:
@@ -232,17 +246,17 @@ def extract_columns():
         result.update({f"count_{v}": np.zeros(shape, dtype=np.int64) for v in VARIABLES})
         result.update({f"{p}_valid_count": np.zeros(days.size, dtype=np.int64) for p in ("Q", "w")})
         previous_year = None
-        for start in range(0, days.size, chunk_days):
-            stop = min(start + chunk_days, days.size)
-            chunk_years = year_labels(days[start:stop])
+        for offset in range(0, days.size, chunk_size):
+            stop = min(offset + chunk_size, days.size)
+            chunk_years = year_labels(days[offset:stop])
             if int(chunk_years[0]) != previous_year:
                 previous_year = int(chunk_years[0])
-                print(f"Reading {days[start]} onward; collecting reference means and valid columns.", flush=True)
+                print(f"Reading {days[offset]} onward; collecting reference means and valid columns.", flush=True)
             fields = {}
             for label, variable in variables.items():
                 owner = label if label in ("Q", "w") else "heat"
                 lat_slice = wlat_slice if label in ("Q", "w") else hlat_slice
-                field = np.ma.asarray(variable[time_indices[owner][start:stop], :, lat_slice, :],
+                field = np.ma.asarray(variable[time_indices[owner][offset:stop], :, lat_slice, :],
                                       dtype=np.float32).filled(np.nan)
                 field[~np.isfinite(field)] = np.nan
                 fields[label] = field
@@ -254,13 +268,15 @@ def extract_columns():
             heating_valid = np.all(np.isfinite(fields["LW"]) & np.isfinite(fields["SW"]), axis=1)
             for predictor in ("Q", "w"):
                 valid = heating_valid & np.all(np.isfinite(fields[predictor]), axis=1)
+                if sample_days is not None:
+                    valid &= np.isin(days[offset:stop], sample_days)[:, None, None]
                 local_time, lat_index, lon_index = np.nonzero(valid)
-                result[f"{predictor}_valid_count"][start:stop] = valid.sum(axis=(1, 2))
+                result[f"{predictor}_valid_count"][offset:stop] = valid.sum(axis=(1, 2))
                 if not local_time.size:
                     continue
                 for target, source in (("X", predictor), ("LW", "LW"), ("SW", "SW")):
                     parts[predictor][target].append(fields[source].transpose(0, 2, 3, 1)[valid])
-                parts[predictor]["day"].append(days[start:stop][local_time])
+                parts[predictor]["day"].append(days[offset:stop][local_time])
                 parts[predictor]["lat"].append(lat_index)
                 parts[predictor]["lon"].append(lon_index)
         for predictor in ("Q", "w"):
@@ -317,7 +333,7 @@ def anomalies(data, predictor, years):
 
 
 def fit_regression(X, Y, strategy, alpha):
-    scaler = StandardScaler() if strategy == "standardized_tuned" else "passthrough"
+    scaler = StandardScaler() if strategy in ("standardized_fixed", "standardized_tuned") else "passthrough"
     model = Pipeline([("scale", scaler), ("ridge", Ridge(alpha=float(alpha), solver="svd"))])
     return model.fit(X, Y)
 
