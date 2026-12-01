@@ -3,8 +3,10 @@
 Edit the settings below, then run:
     python Code/construct_radiation_parameterization.py
 
-Use 2013-2015 for fitting and year-grouped tuning, 2016-2017 for verification,
-then refit the final coefficients on 2013-2017. Both Q and w are processed.
+By default, use 2013-2015 for fitting and year-grouped tuning, 2016-2017 for
+verification, then refit on 2013-2017. The 2007-2010 entry script reuses these
+calculations with its own dates, verification year, cache, and output directory.
+Both Q and w are processed.
 Every complete column on every shared daily timestamp enters once, without
 OLR data or Kelvin-wave selection. ERA5 and CloudSat daily products are aligned
 by calendar day. Verification applies the final Jacobians to saved w/Q composite
@@ -50,6 +52,8 @@ end_date = np.datetime64("2017-12-31", "D")
 chunk_days = 8
 test_years = [2016, 2017]
 cv_folds = 3
+sampling_scope = "Daytime CloudSat stable-epoch calibration; not a 24-hour mean."
+test_status = "Diagnostic: 2016-2017 outcomes were inspected in earlier workflow analysis."
 latitude_bound = 5.0
 ridge_alphas = np.logspace(-10, 8, 19).tolist()
 bootstrap_samples = 200
@@ -112,9 +116,8 @@ def year_string(years):
 
 
 def validate_settings():
-    if (np.isnat(start_date) or np.isnat(end_date) or start_date > end_date
-            or start_date < np.datetime64("2013-01-01") or end_date > np.datetime64("2017-12-31")):
-        raise ValueError("Choose an inclusive date range within 2013-2017.")
+    if np.isnat(start_date) or np.isnat(end_date) or start_date > end_date:
+        raise ValueError("Choose a valid inclusive date range.")
     years = set(range(int(str(start_date)[:4]), int(str(end_date)[:4]) + 1))
     if not test_years or not set(test_years) < years:
         raise ValueError("Test years must be a nonempty proper subset of the analysis years.")
@@ -1078,7 +1081,7 @@ def make_figures(root, holdout_rows, profiles, interval_rows):
                     p = profiles[predictor, strategy, component]
                     ax.plot(p["response"][:, col], p["z"]/1000, color=colors[strategy], label=strategy)
                     ax.plot(p["reconstructed"][:, col], p["z"]/1000, "--", color=colors[strategy])
-                ax.set(title=f"{component}, input {col+1}", xlabel="Daytime heating response [K/day]",
+                ax.set(title=f"{component}, input {col+1}", xlabel="Heating response [K/day]",
                        ylabel="Height [km]")
                 ax.grid(alpha=.2)
         axes[0, 0].legend(fontsize=8)
@@ -1226,14 +1229,14 @@ def run(data, signature):
     parameters = parameter_dictionary(primary_profiles)
     code_paths = sorted((project_dir / "Code").glob("*.py"))
     metadata = {
-        "scope": "Daytime CloudSat stable-epoch calibration; not a 24-hour mean.",
+        "scope": sampling_scope,
         "sampling": "All complete columns on every shared daily timestamp; each column enters once.",
         "kelvin_event_selection": False, "start_date": str(start_date), "end_date": str(end_date),
         "time_alignment": "Calendar-day matching of the ERA5 and CloudSat daily products.",
         "n_shared_dates": int(filtered["days"].size),
         "fit_years": fit_years, "test_years": test_years,
         "development_years": sorted(set(fit_years) - set(test_years)),
-        "test_status": "Diagnostic: 2016-2017 outcomes were inspected in earlier workflow analysis.",
+        "test_status": test_status,
         "primary_strategy": PRIMARY, "selected_alphas": alpha_export,
         "selection_loss": "(MSE of LW modes + MSE of SW modes + MSE of NET modes)/3; equal CV-fold weights",
         "target_mode_weights": [1, 1], "model_LW_SW_weights": [1, 1],
@@ -1267,7 +1270,8 @@ def run(data, signature):
     bundle = {"metadata": metadata, "radiation_parameters": parameters}
     (root / "radiation_parameters.json").write_text(json.dumps(bundle, indent=2, allow_nan=False) + "\n")
     (root / "parameters_assignment.txt").write_text(
-        "# Daytime estimates; no 24-hour averaging correction applied.\n"
+        f"# {sampling_scope}\n"
+        "# No 24-hour averaging correction applied.\n"
         + "\n".join(f"{key} = {value:.12g}" for key, value in parameters.items()) + "\n")
     old_parameters = existing_parameters(reference_params)
     write_csv(root / "parameter_changes.csv", [
@@ -1285,7 +1289,9 @@ def run(data, signature):
     ):
         write_csv(root / filename, rows)
     (root / "README.txt").write_text(
-        __doc__ + "\n\nOriginal scripts remain unchanged. Evaluation and final outputs use different fitting years.\n"
+        f"Construction: {start_date} through {end_date}.\n"
+        f"Verification years: {year_string(test_years)}.\nScope: {sampling_scope}\n\n"
+        + __doc__ + "\n\nEvaluation and final outputs use different fitting years.\n"
         "The exported parameter bundle is not automatically applied to Kuang-python or old runs.\n"
         "To apply explicitly to an operator: for name,value in bundle['radiation_parameters'].items(): "
         "setattr(operator,name,value). Record the bundle path/hash with the model run.\n"
@@ -1309,7 +1315,7 @@ def run(data, signature):
         plot_parameterization_metrics(root, holdout_rows, reduced_rows)
         plot_jacobians(root)
         plot_holdout_verification(root, filtered)
-    print("\nPRIMARY FINAL DAYTIME PARAMETERS", flush=True)
+    print(f"\nPRIMARY FINAL PARAMETERS ({start_date} through {end_date})", flush=True)
     for key, value in parameters.items():
         print(f"  {key} = {value:.10g}", flush=True)
     print("\nPrimary held-out physical-profile metrics:", flush=True)

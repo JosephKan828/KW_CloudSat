@@ -1,0 +1,166 @@
+{
+  "metadata": {
+    "scope": "Daytime and nighttime CloudSat sampling before the April 2011 anomaly; not a fully resolved diurnal mean.",
+    "sampling": "All complete columns on every shared daily timestamp; each column enters once.",
+    "kelvin_event_selection": false,
+    "start_date": "2007-01-01",
+    "end_date": "2010-12-31",
+    "time_alignment": "Calendar-day matching of the ERA5 and CloudSat daily products.",
+    "n_shared_dates": 1461,
+    "fit_years": [
+      2007,
+      2008,
+      2009,
+      2010
+    ],
+    "test_years": [
+      2010
+    ],
+    "development_years": [
+      2007,
+      2008,
+      2009
+    ],
+    "test_status": "2010 reserved for diagnostic verification; final refit includes all four years.",
+    "primary_strategy": "standardized_tuned",
+    "selected_alphas": {
+      "Q/native_fixed": {
+        "LW": 1.0,
+        "SW": 1.0
+      },
+      "Q/native_tuned": {
+        "LW": 1e-06,
+        "SW": 1e-06
+      },
+      "Q/standardized_tuned": {
+        "LW": 100000.0,
+        "SW": 100000.0
+      },
+      "w/native_fixed": {
+        "LW": 1.0,
+        "SW": 1.0
+      },
+      "w/native_tuned": {
+        "LW": 1.0,
+        "SW": 10.0
+      },
+      "w/standardized_tuned": {
+        "LW": 10000.0,
+        "SW": 10000.0
+      }
+    },
+    "selection_loss": "(MSE of LW modes + MSE of SW modes + MSE of NET modes)/3; equal CV-fold weights",
+    "target_mode_weights": [
+      1,
+      1
+    ],
+    "model_LW_SW_weights": [
+      1,
+      1
+    ],
+    "cv_folds": 3,
+    "alpha_candidates": [
+      9.999999999999999e-11,
+      9.999999999999999e-10,
+      1e-08,
+      1e-07,
+      1e-06,
+      9.999999999999999e-06,
+      9.999999999999999e-05,
+      0.001,
+      0.01,
+      0.09999999999999999,
+      1.0,
+      10.0,
+      100.0,
+      1000.0,
+      10000.0,
+      100000.0,
+      1000000.0,
+      10000000.0,
+      100000000.0
+    ],
+    "bootstrap": {
+      "replicates": 200,
+      "seed": 42,
+      "block": "occupied calendar month",
+      "reference": "held fixed; scaler and regression refitted per replicate",
+      "interval": "2.5/97.5 percentile; conditional sampling uncertainty"
+    },
+    "source_cache": "/home/b11209013/KW_CloudSat/Files/Radiation_column_cache/all_dates_2007_2010.npz",
+    "source_cache_sha256": "a9f657878ba0b8ea9059ca659bb4d70b9fbbdf1e6a654511dd804b1b8a1b7229",
+    "source_signature": {
+      "version": 2,
+      "start": "2007-01-01",
+      "end": "2010-12-31",
+      "selection": "all_available_dates_once",
+      "time_alignment": "calendar_day",
+      "latitude_bound": 5.0,
+      "sources": [
+        {
+          "path": "/data92/b11209013/ERA5_GRIB/Data/tropical_-10_10/w.nc",
+          "size": 30678369716,
+          "mtime_ns": 1789026674781757149
+        },
+        {
+          "path": "/data92/b11209013/ERA5_GRIB/Data/tropical_-10_10/Q.nc",
+          "size": 30678363369,
+          "mtime_ns": 1788502862122488764
+        },
+        {
+          "path": "/data92/b11209013/CloudSat/DATA/QR_gridded_15layer_-5_5.nc",
+          "size": 31061348657,
+          "mtime_ns": 1788874043916183181
+        }
+      ]
+    },
+    "source_units": {
+      "Q": "kg kg**-1",
+      "w": "m s-1",
+      "LW": "K/day (assumed: source has no units attribute)",
+      "SW": "K/day (assumed: source has no units attribute)"
+    },
+    "workflow_sha256": "e5276ab005bfd736da06b673f5b3a4dbed836c889fe4b340e3edb0527ffd53d2",
+    "code_sha256": {
+      "/home/b11209013/KW_CloudSat/Code/KW_selection.py": "a5ab8487264b725ff4cf83484e5aa6b90c786ef39a8804dc46b11a970097611d",
+      "/home/b11209013/KW_CloudSat/Code/calc_kuang_coefficients.py": "f7258fd9ff58caa154a24643a7a3548be30aab2a54b5e3a9b58386d9e4aab27d",
+      "/home/b11209013/KW_CloudSat/Code/check_moisture_top_levels.py": "2047c0941541a016025b23e3e69ce0b1e3e0a9d973592e5698f8fefe1ea53e65",
+      "/home/b11209013/KW_CloudSat/Code/construct_radiation_parameterization.py": "e5276ab005bfd736da06b673f5b3a4dbed836c889fe4b340e3edb0527ffd53d2",
+      "/home/b11209013/KW_CloudSat/Code/construct_radiation_parameterization_2007_2010.py": "3463fafc429ee7065258818a1b333b4e33e1287d027ec258c07bec665f901afc",
+      "/home/b11209013/KW_CloudSat/Code/select_valid_column.py": "7c63d6ad6228428a9453f96b7e8260e59360b66a69874ec11688867d92697951",
+      "/home/b11209013/KW_CloudSat/Code/utils.py": "f49bef83ae46fed4ef0bcae7b1cddfcdff0fe76ac874a493ebe8f6f0de0f4526"
+    },
+    "reference_model_params": {
+      "path": "/home/b11209013/Kuang-python/src/Configuration/Params.py",
+      "sha256": "d61f071ac7b36a5922c65dffd2f7318abe747f852b521f31967f455c49f2afd6"
+    },
+    "conditional_moisture_response": "Q500 only; delta Q500=(Cp/Lv)*1K, others fixed",
+    "reduced_verification": {
+      "coefficients": "Evaluation fits only; final refits are not scored on their training data.",
+      "moisture_input": "q500=(Lv/Cp)*Q500 anomaly, in model K",
+      "velocity_inputs": "Least squares of rho*w on the two original rho*w input profiles; native pressure levels within 0-14 km, equal level weights",
+      "intercept_applied": false,
+      "prediction": "model_inputs @ coefficients.T; compared with observed heating modes",
+      "input_projection_file": "model_input_projection.npz"
+    },
+    "heat_capacity_J_kg_K": 1004.5,
+    "latent_heat_J_kg": 2500000.0,
+    "reference_time_s": 86400,
+    "diurnal_correction_applied": false,
+    "final_refit": "All selected years, using development-selected penalties."
+  },
+  "radiation_parameters": {
+    "beta1_LW": 0.7496935169594927,
+    "beta2_LW": 7.979413112786889,
+    "alpha11_LW": 0.03112962943763621,
+    "alpha12_LW": -0.038478177805580424,
+    "alpha21_LW": 0.043262227945824086,
+    "alpha22_LW": -0.02709578307639352,
+    "beta1_SW": 1.3060350542672856,
+    "beta2_SW": -2.406038928883229,
+    "alpha11_SW": 0.009960497975226693,
+    "alpha12_SW": -0.0021677658661077566,
+    "alpha21_SW": -0.0243743252130179,
+    "alpha22_SW": 0.0264179115792637
+  }
+}

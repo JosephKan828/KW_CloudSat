@@ -328,6 +328,34 @@ class WorkflowTests(unittest.TestCase):
             self.assertTrue((root / "standardized_tuned/final/Kuang_coefficients"
                              / predictor / "LW_coefficients.txt").exists())
 
+    def test_2007_2010_refit_and_2010_verification_use_separate_years(self):
+        data = {key: value.copy() for key, value in self.data.items()}
+        data["years"] -= 6
+        for key in ("days", "Q_day", "w_day"):
+            data[key] = np.array([f"{int(str(day)[:4])-6}{str(day)[4:]}" for day in data[key]],
+                                 dtype="datetime64[D]")
+        signature = {**self.signature, "start": "2007-01-01", "end": "2010-12-31"}
+        with mock.patch.multiple(workflow, start_date=np.datetime64("2007-01-01"),
+                                 end_date=np.datetime64("2010-12-31"), test_years=[2010],
+                                 sampling_scope="Daytime and nighttime CloudSat sampling.",
+                                 test_status="2010 verification.", make_plots=False):
+            workflow.validate_settings()
+            with contextlib.redirect_stdout(io.StringIO()):
+                root = workflow.run(data, signature)
+        bundle = json.loads((root / "radiation_parameters.json").read_text())
+        self.assertEqual(bundle["metadata"]["fit_years"], [2007, 2008, 2009, 2010])
+        self.assertEqual(bundle["metadata"]["development_years"], [2007, 2008, 2009])
+        self.assertEqual(bundle["metadata"]["test_years"], [2010])
+        self.assertEqual(bundle["metadata"]["test_status"], "2010 verification.")
+        self.assertEqual(len(bundle["radiation_parameters"]), 12)
+        self.assertIn("Daytime and nighttime", (root / "parameters_assignment.txt").read_text())
+        for predictor in ("Q", "w"):
+            for partition, years in (("evaluation", [2007, 2008, 2009]),
+                                     ("final", [2007, 2008, 2009, 2010])):
+                path = root / workflow.PRIMARY / partition / "Jacobian" / predictor / "fit_LW.npz"
+                with np.load(path) as fit:
+                    np.testing.assert_array_equal(fit["reference_years"], years)
+
 
 
 class ParameterTests(unittest.TestCase):

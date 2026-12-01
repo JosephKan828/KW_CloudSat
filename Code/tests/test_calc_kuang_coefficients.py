@@ -99,7 +99,7 @@ class CoefficientTests(unittest.TestCase):
         self.run_analysis(predictors=("Q",), humidity_plot_amplitude_K=2.0)
         np.testing.assert_array_equal(np.loadtxt(path), first)
 
-    def test_both_approaches_use_separate_sources_and_export_named_parameters(self):
+    def test_three_approaches_use_separate_sources_and_export_named_parameters(self):
         runs = self.root / "runs"
         older = runs / "2026-01-01"
         older.mkdir(parents=True)
@@ -114,16 +114,28 @@ class CoefficientTests(unittest.TestCase):
         (source_run / "run_config.json").write_text("{}")
         # A newer directory without a completed run configuration is ignored.
         (runs / "2026-01-03").mkdir()
-        self.run_analysis(approaches=("event_selected", "all_dates_2013_2017"),
-                          all_dates_root=runs, make_plots=True)
+        early_runs = self.root / "early_runs"
+        early_run = early_runs / "2026-01-04"
+        for predictor in ("w", "Q"):
+            directory = early_run / "standardized_tuned" / "final" / "Jacobian" / predictor
+            directory.mkdir(parents=True)
+            np.savetxt(directory / "plev.txt", self.plev)
+            for radiation in ("LW", "SW"):
+                np.savetxt(directory / f"Jacob_{radiation}.txt", 3 * self.jacobians[predictor, radiation])
+        (early_run / "run_config.json").write_text("{}")
+        self.run_analysis(approaches=("event_selected", "all_dates_2013_2017", "all_dates_2007_2010"),
+                          all_dates_root=runs, early_dates_root=early_runs, make_plots=True)
         event_dir = self.root / "coefficients" / "event_selected" / "k=1~13"
         all_dir = self.root / "coefficients" / "all_dates_2013_2017" / source_run.name / "standardized_tuned"
+        early_dir = self.root / "coefficients" / "all_dates_2007_2010" / early_run.name / "standardized_tuned"
         for predictor in ("w", "Q"):
             for radiation in ("LW", "SW"):
                 event = np.loadtxt(event_dir / predictor / f"{radiation}_coefficients.txt", ndmin=2)
                 all_dates = np.loadtxt(all_dir / predictor / f"{radiation}_coefficients.txt", ndmin=2)
                 np.testing.assert_allclose(all_dates, 2 * event, atol=1e-12)
-        for directory in (event_dir, all_dir):
+                early_dates = np.loadtxt(early_dir / predictor / f"{radiation}_coefficients.txt", ndmin=2)
+                np.testing.assert_allclose(early_dates, 3 * event, atol=1e-12)
+        for directory in (event_dir, all_dir, early_dir):
             bundle = json.loads((directory / "radiation_parameters.json").read_text())
             parameters = bundle["radiation_parameters"]
             self.assertEqual(len(parameters), 12)

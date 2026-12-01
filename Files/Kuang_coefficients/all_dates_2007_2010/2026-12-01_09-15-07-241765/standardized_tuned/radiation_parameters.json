@@ -1,0 +1,50 @@
+{
+  "metadata": {
+    "approach": "all_dates_2007_2010",
+    "source_run": "/home/b11209013/KW_CloudSat/Files/Radiation_parameterization/all_dates_2007_2010/2026-12-01_09-15-07-241765",
+    "strategy": "standardized_tuned",
+    "partition": "final",
+    "source_jacobians": {
+      "w/LW": {
+        "path": "/home/b11209013/KW_CloudSat/Files/Radiation_parameterization/all_dates_2007_2010/2026-12-01_09-15-07-241765/standardized_tuned/final/Jacobian/w/Jacob_LW.txt",
+        "sha256": "3db24b57894a6963db43b4fb0703b422b24b68ad7d9b6b1907443a34b8bd5899"
+      },
+      "w/SW": {
+        "path": "/home/b11209013/KW_CloudSat/Files/Radiation_parameterization/all_dates_2007_2010/2026-12-01_09-15-07-241765/standardized_tuned/final/Jacobian/w/Jacob_SW.txt",
+        "sha256": "f5faafd95623b0aebf47df07058595e318cf7d243ff53615e2c41bf1894a4522"
+      },
+      "Q/LW": {
+        "path": "/home/b11209013/KW_CloudSat/Files/Radiation_parameterization/all_dates_2007_2010/2026-12-01_09-15-07-241765/standardized_tuned/final/Jacobian/Q/Jacob_LW.txt",
+        "sha256": "137b5e8601c44b3f7460c4e94ce17d6b4b13c44a0abe61642a5df6479e94c664"
+      },
+      "Q/SW": {
+        "path": "/home/b11209013/KW_CloudSat/Files/Radiation_parameterization/all_dates_2007_2010/2026-12-01_09-15-07-241765/standardized_tuned/final/Jacobian/Q/Jacob_SW.txt",
+        "sha256": "d17f8211c35ce99bccca59034e5c3e5260fa905679a2b0bec0023d8c16850f0c"
+      }
+    },
+    "heat_capacity_J_kg_K": 1004.5,
+    "latent_heat_J_kg": 2500000.0,
+    "moisture_input": "q=(Lv/Cp)*specific humidity at 500 hPa, in K",
+    "velocity_input": "w(z)=G(z)/(86400*rho(z)), in m/s",
+    "heating_units": "K/day",
+    "height_grid": {
+      "bottom_m": 0.0,
+      "top_m": 14000.0,
+      "n_levels": 141
+    }
+  },
+  "radiation_parameters": {
+    "alpha11_LW": 0.03112962943763621,
+    "alpha12_LW": -0.0384781778055804,
+    "alpha21_LW": 0.0432622279458241,
+    "alpha22_LW": -0.0270957830763935,
+    "alpha11_SW": 0.009960497975226698,
+    "alpha12_SW": -0.0021677658661077414,
+    "alpha21_SW": -0.0243743252130179,
+    "alpha22_SW": 0.026417911579263688,
+    "beta1_LW": 0.7496935169594902,
+    "beta2_LW": 7.979413112786886,
+    "beta1_SW": 1.3060350542672865,
+    "beta2_SW": -2.406038928883228
+  }
+}

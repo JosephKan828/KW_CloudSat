@@ -7,6 +7,8 @@ The integrated parameterization workflow uses **2013-01-01 through 2017-12-31**,
 within **5°S–5°N**, using complete columns from **all available shared daily
 timestamps**, without Kelvin-wave selection. The legacy event-based workflow
 uses a separate catalogue indexed against 2006-01-01 through 2017-12-31.
+A separate **2007-01-01 through 2010-12-31** all-date run uses the same fitting
+and projection routines, with its own cache, data exports, and PNG figures.
 
 This README describes the files currently under `Code/`. Regression uses
 **separate Ridge models for velocity and humidity**, each with longwave and
@@ -19,6 +21,7 @@ The older Jacobian and coefficient scripts remain available for individual steps
 | File | Purpose |
 | --- | --- |
 | [Code/construct_radiation_parameterization.py](Code/construct_radiation_parameterization.py) | Construct moisture/velocity parameterizations from all complete 2013–2017 daily columns, verify saved composite profiles, and retain held-out diagnostics. Settings are at the top. |
+| [Code/construct_radiation_parameterization_2007_2010.py](Code/construct_radiation_parameterization_2007_2010.py) | Reuse the integrated calculation for all complete 2007–2010 columns; tune on 2007–2009, verify on 2010, then refit on all four years. |
 | [Code/check_moisture_top_levels.py](Code/check_moisture_top_levels.py) | Compare saved moisture predictions with the 100/150-hPa humidity input columns zeroed, without changing or refitting the original models. |
 | [Code/KW_selection.py](Code/KW_selection.py) | Filter OLR in frequency–wavenumber space, select strong local minima, and save event indices and OLR plots. |
 | [Code/select_valid_column.py](Code/select_valid_column.py) | Collocate event-centered atmospheric columns, select complete profiles, fit heating Jacobians, and compare predictions with saved composites. |
@@ -48,14 +51,15 @@ The individual legacy steps are:
    verification. Set `generate_composites=False` to reuse existing composites.
 3. **Jacobians → modal coefficients:** `calc_kuang_coefficients.py`.
 
-The two approaches keep separate output subfolders:
+The approaches keep separate output subfolders:
 
 | Approach | Jacobian data | Jacobian and verification figures |
 | --- | --- | --- |
 | `select_valid_column.py`: Kelvin-event columns | `Files/Jacobian/{w,Q}/event_selected/k=1~13/` | `Figure/Jacobian/{w,Q}/event_selected/k=1~13/` |
 | `construct_radiation_parameterization.py`: all complete daily columns | `Files/Radiation_parameterization/all_dates_2013_2017/<timestamp>/<strategy>/{evaluation,final}/Jacobian/{w,Q}/` | `Figure/Jacobian/{w,Q}/all_dates_2013_2017/<timestamp>/` |
+| `construct_radiation_parameterization_2007_2010.py`: all complete daily columns | `Files/Radiation_parameterization/all_dates_2007_2010/<timestamp>/<strategy>/{evaluation,final}/Jacobian/{w,Q}/` | `Figure/Jacobian/{w,Q}/all_dates_2007_2010/<timestamp>/` |
 
-The standalone coefficient script reads both approaches and groups its exports
+The standalone coefficient script reads all three sets and groups its exports
 under `Files/Kuang_coefficients/<approach>/`, with `w` and `Q` subfolders. The
 integrated script also keeps its coefficients and comparison reports inside
 the all-date run directory. Both fitting approaches read the same
@@ -105,12 +109,34 @@ After editing settings, run from the repository root:
 python Code/KW_selection.py
 python Code/select_valid_column.py
 python Code/construct_radiation_parameterization.py
+python Code/construct_radiation_parameterization_2007_2010.py
 python Code/calc_kuang_coefficients.py
 ```
 
-The coefficient script processes both approaches by default. For an event-only
+The coefficient script processes all three sets by default. For an event-only
 workflow, set `approaches=("event_selected",)` at the top of that script and
 omit integrated construction from this sequence.
+
+## Separate 2007–2010 construction
+
+Run `python Code/construct_radiation_parameterization_2007_2010.py` to create
+the pre-April-2011-anomaly comparison. It calls the existing integrated workflow
+with 2007–2009 development years, three year-grouped tuning folds, and 2010
+verification. Final Jacobians and coefficients use all complete 2007–2010
+columns. Native fixed Ridge, native tuned Ridge, and standardized tuned Ridge
+outputs are retained, using the same penalty candidates and 200 month-block
+bootstrap replicates as the 2013–2017 workflow.
+
+The cache is `Files/Radiation_column_cache/all_dates_2007_2010.npz`; results use
+`Files/Radiation_parameterization/all_dates_2007_2010/<timestamp>/`. The main
+set is under `standardized_tuned/final/`. Summary PNGs are under
+`Figure/Radiation_parameterization/all_dates_2007_2010/<timestamp>/`; Jacobian
+and composite-verification PNGs use the separate paths in the table above.
+
+This period includes daytime and nighttime sampling. No correction to a fully
+resolved diurnal mean is applied. Composite verification reuses the existing
+2006–2017 event bundle without modifying it; it is a diagnostic, while the
+individual-column verification uses the reserved 2010 data.
 
 ## Integrated 2013–2017 construction and verification
 
@@ -574,16 +600,19 @@ chain rule and leaves velocity coefficients unchanged. Changing
 `humidity_plot_amplitude_K` scales only plotted humidity responses and
 reconstructions; saved coefficients and profile arrays retain unit amplitude.
 
-Run `python Code/calc_kuang_coefficients.py` to project both saved Jacobian sets.
+Run `python Code/calc_kuang_coefficients.py` to project all three saved Jacobian sets.
 It uses the original atmosphere, density weighting, and Q500 conversion for
-both approaches. `all_dates_run=None` selects the latest run containing
+all sets. `all_dates_run=None` selects the latest 2013–2017 run containing
 `run_config.json`; set it to a particular run directory for a fixed source.
+`early_dates_root` and `early_dates_run` select the 2007–2010 source in the same
+way, independently of the 2013–2017 source.
 `all_dates_strategy="standardized_tuned"` selects the primary final fit.
 
 The approach-specific output roots are:
 
 - `Files/Kuang_coefficients/event_selected/k=1~13/`
 - `Files/Kuang_coefficients/all_dates_2013_2017/<timestamp>/<strategy>/`
+- `Files/Kuang_coefficients/all_dates_2007_2010/<timestamp>/<strategy>/`
 
 Each root contains `parameters_assignment.txt` with all 12 named Kuang
 parameters and `radiation_parameters.json` with the same values, input-unit

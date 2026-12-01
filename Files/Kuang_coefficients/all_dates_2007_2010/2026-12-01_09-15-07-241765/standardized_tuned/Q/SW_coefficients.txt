@@ -1,0 +1,4 @@
+# SW: rows = output modes 1,2; columns = q_500hPa_K
+# Unit derivative per K of model q=(L_v/C_p)*specific_humidity at 500 hPa; 1 K = 0.0004018 kg/kg; all other input levels held fixed
+1.306035054267286499e+00
+-2.406038928883227790e+00

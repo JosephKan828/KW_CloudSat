@@ -1,0 +1,3 @@
+# 500-hPa specific-humidity coefficients per kg/kg; rows = output modes 1,2
+1.865837523542782719e+03
+1.985916653257064536e+04

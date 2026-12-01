@@ -1,0 +1,3 @@
+# Rows: output modes 1,2; columns: inputs; w(z)=G(z)/(86400*rho(z)), exactly as calc_kuang_coefficients.py
+1.034216661259714648e-02 -1.140376872343068027e-03
+-2.431704136073991815e-02 2.735687151545122126e-02

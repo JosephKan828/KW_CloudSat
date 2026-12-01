@@ -1,0 +1,14 @@
+# all_dates_2007_2010: 2026-12-01_09-15-07-241765, standardized_tuned, final fit
+# Q500 input uses model moisture in K; heating is in K/day.
+alpha11_LW = 0.0311296294376
+alpha12_LW = -0.0384781778056
+alpha21_LW = 0.0432622279458
+alpha22_LW = -0.0270957830764
+alpha11_SW = 0.00996049797523
+alpha12_SW = -0.00216776586611
+alpha21_SW = -0.024374325213
+alpha22_SW = 0.0264179115793
+beta1_LW = 0.749693516959
+beta2_LW = 7.97941311279
+beta1_SW = 1.30603505427
+beta2_SW = -2.40603892888

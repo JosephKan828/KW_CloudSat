@@ -1,0 +1,3 @@
+w(z)=G(z)/(86400*rho(z)), exactly as calc_kuang_coefficients.py
+Heating reconstruction: G_J_stack @ coefficient / rho, in K/day.
+Means/scales affect regression fitting only; exported Jacobians use native input units.

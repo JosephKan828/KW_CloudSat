@@ -15,8 +15,9 @@ perturbation therefore requires C_p / L_v kg/kg in the native humidity input.
 Also save Q coefficients per kg/kg and per g/kg for comparison with the native
 Jacobian. Humidity verification plots show a 1-K model-moisture perturbation.
 
-Process both event-selected and all-date Jacobians. The all-date source is the
-latest completed run by default; set all_dates_run to use a particular run.
+Process event-selected and both 2007-2010/2013-2017 all-date Jacobians. Each
+all-date source is the latest completed run by default; the run settings below
+can select particular runs.
 Outputs are grouped by approach, then band or run/strategy, with w/Q subfolders.
 """
 
@@ -41,11 +42,13 @@ from matplotlib.ticker import MaxNLocator
 project_dir = Path(__file__).resolve().parents[1]
 k_min, k_max = 1, 13
 band_name = f"k={k_min}~{k_max}"
-approaches = ("event_selected", "all_dates_2013_2017")
+approaches = ("event_selected", "all_dates_2013_2017", "all_dates_2007_2010")
 predictors = ("w", "Q")
 jacobian_root = project_dir / "Files" / "Jacobian"
 all_dates_root = project_dir / "Files" / "Radiation_parameterization" / "all_dates_2013_2017"
 all_dates_run = None  # None uses the latest completed run; or set a Path to a saved run.
+early_dates_root = project_dir / "Files" / "Radiation_parameterization" / "all_dates_2007_2010"
+early_dates_run = None
 all_dates_strategy = "standardized_tuned"
 output_root = project_dir / "Files" / "Kuang_coefficients"
 figure_root = project_dir / "Figure" / "Kuang_coefficients"
@@ -97,14 +100,16 @@ for approach_name in approaches:
     if approach_name == "event_selected":
         relative_dir = Path(approach_name) / band_name
         approach_label = band_name
-    elif approach_name == "all_dates_2013_2017":
-        if all_dates_run is None:
-            runs = sorted(path.parent for path in all_dates_root.glob("*/run_config.json"))
+    elif approach_name in ("all_dates_2013_2017", "all_dates_2007_2010"):
+        source_root, selected_run = ((all_dates_root, all_dates_run) if approach_name == "all_dates_2013_2017"
+                                     else (early_dates_root, early_dates_run))
+        if selected_run is None:
+            runs = sorted(path.parent for path in source_root.glob("*/run_config.json"))
             if not runs:
-                raise FileNotFoundError(f"No completed all-date runs under {all_dates_root}.")
+                raise FileNotFoundError(f"No completed all-date runs under {source_root}.")
             source_run = runs[-1]
         else:
-            source_run = Path(all_dates_run)
+            source_run = Path(selected_run)
         relative_dir = Path(approach_name) / source_run.name / all_dates_strategy
         approach_label = f"{source_run.name}, {all_dates_strategy}, final fit"
     else:
@@ -281,6 +286,6 @@ for approach_name in approaches:
     (coefficient_dir / "radiation_parameters.json").write_text(json.dumps(bundle, indent=2) + "\n")
     (coefficient_dir / "parameters_assignment.txt").write_text(
         f"# {approach_name}: {approach_label}\n"
-        "# Daytime coefficients; Q500 input uses model moisture in K.\n"
+        "# Q500 input uses model moisture in K; heating is in K/day.\n"
         + "\n".join(f"{name} = {value:.12g}" for name, value in parameters.items()) + "\n")
     print(f"Saved Kuang parameter bundle to {coefficient_dir}")
