@@ -215,7 +215,12 @@ Figures are saved as PNG files under the existing `Figure/` directory:
 - `Figure/Jacobian/{w,Q}/all_dates_2013_2017/<timestamp>/Jacobian.png`:
   final `standardized_tuned` Jacobians in the original matrix-figure format,
   with LW/SW panels, pressure labels, and a shared symmetric color scale for
-  each predictor. Values retain native units.
+  each predictor. The same scales apply to the 2007–2010 plots: ±1,000 for
+  humidity and ±10 for velocity, in native units. These linear scales make
+  the values near 500 hPa visible while larger coefficients saturate.
+  Colorbar extensions mark saturation, panel annotations retain the true
+  maximum magnitudes, and the 500-hPa tick labels are bold. Adjust
+  `jacobian_color_limits` in the shared script (use `None` for the full range).
 - In those same predictor directories, `Longwave.png` and
   `Shortwave.png` compare predicted shading against observed contours,
   with an observed/predicted longitude-mean profile panel. Inputs are the saved
@@ -474,7 +479,11 @@ Data go to `Files/Jacobian/{w,Q}/event_selected/k=.../`:
 Figures in `Figure/Jacobian/{w,Q}/event_selected/k=.../` are `Longwave`, `Shortwave`,
 `LW_SW_prediction_scatter`, and `Jacobian`, each in PNG format. LW/SW overlays
 share a symmetric prediction color scale within each predictor; Jacobian panels
-share their own symmetric scale. Observed contours retain K day⁻¹ units.
+use the same linear scales as the all-date runs: ±1,000 for humidity and ±10
+for velocity, in native units. Larger values saturate, colorbar extensions
+mark clipping, and 500-hPa tick labels are bold. Set `jacobian_color_limits`
+in `select_valid_column.py` to adjust these limits (`None` uses the full range).
+Observed contours retain K day⁻¹ units.
 Composite observation contours use `observation_contour_interval=0.1` K day⁻¹
 in both fitting scripts, with thinner intermediate lines and labels every
 0.2 K day⁻¹. Positive contours are solid, negative contours dashed, and the

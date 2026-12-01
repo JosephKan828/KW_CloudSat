@@ -63,6 +63,9 @@ verification_longitude_width = 5.0  # Degrees per bin in held-out longitude-mean
 composite_dir = project_dir / "Files" / "Composites" / "k=1~13"
 comparison_window = (-50.0, 50.0)  # Relative longitude, as in select_valid_column.py.
 observation_contour_interval = 0.1  # K/day in composite panels; label every second contour.
+# Shared across LW/SW and both all-date periods to resolve the 500-hPa region.
+# Native-unit values beyond these limits saturate; use None for the full range.
+jacobian_color_limits = {"Q": 1000., "w": 10.}
 
 cache_file = project_dir / "Files" / "Radiation_column_cache" / "all_dates_2013_2017.npz"
 rebuild_cache = False
@@ -683,12 +686,11 @@ VERIFICATION_STYLE = {
 
 
 def plot_jacobians(root):
-    """Plot final native-unit Jacobians in the select_valid_column.py format."""
+    """Plot native-unit Jacobians with a clipped scale focused near 500 hPa."""
     import matplotlib
     matplotlib.use("Agg")
     from matplotlib import pyplot as plt
     from matplotlib.colors import TwoSlopeNorm
-    from matplotlib.ticker import MaxNLocator
 
     # Keep the matrix figures consistent with the original verification plots.
     with plt.rc_context(VERIFICATION_STYLE):
@@ -703,10 +705,17 @@ def plot_jacobians(root):
             if any(J.shape != (pressure_hpa.size, pressure_hpa.size) or not np.isfinite(J).all()
                    for J in matrices):
                 raise ValueError("Jacobian matrices must be finite and match the pressure levels.")
-            peak = max(float(np.max(np.abs(J))) for J in matrices)
-            step = 10. ** np.floor(np.log10(peak)) / 2 if peak > 0 else 1.
-            limit = float(np.ceil(peak / step) * step) if peak > 0 else 1.
+            limit = jacobian_color_limits[predictor]
+            if limit is None:
+                peak = max(float(np.max(np.abs(J))) for J in matrices)
+                step = 10. ** np.floor(np.log10(peak)) / 2 if peak > 0 else 1.
+                limit = float(np.ceil(peak / step) * step) if peak > 0 else 1.
+            if not np.isfinite(limit) or limit <= 0:
+                raise ValueError("Jacobian color limits must be positive and finite, or None.")
             norm = TwoSlopeNorm(vmin=-limit, vcenter=0., vmax=limit)
+            below = any(np.any(J < -limit) for J in matrices)
+            above = any(np.any(J > limit) for J in matrices)
+            extend = "both" if below and above else "min" if below else "max" if above else "neither"
             index = np.arange(pressure_hpa.size)
             labels = [f"{value:g}" for value in pressure_hpa]
             predictor_label = "specific-humidity" if predictor == "Q" else "vertical-velocity"
@@ -721,6 +730,12 @@ def plot_jacobians(root):
                 ax.set_ylim(pressure_hpa.size - .5, -.5)
                 ax.set_xticks(index, labels, rotation=55, ha="right", rotation_mode="anchor")
                 ax.set_yticks(index, labels)
+                for tick, pressure in zip(ax.get_xticklabels(), pressure_hpa):
+                    if np.isclose(pressure, 500.):
+                        tick.set_fontweight("bold")
+                for tick, pressure in zip(ax.get_yticklabels(), pressure_hpa):
+                    if np.isclose(pressure, 500.):
+                        tick.set_fontweight("bold")
                 ax.tick_params(axis="both", which="major", length=0, labelsize=14)
                 ax.set_xticks(np.arange(-.5, pressure_hpa.size, 1), minor=True)
                 ax.set_yticks(np.arange(-.5, pressure_hpa.size, 1), minor=True)
@@ -733,10 +748,12 @@ def plot_jacobians(root):
                         ha="right", va="bottom", fontsize=14, color="#667085")
             axes[0].set_ylabel("Heating-response pressure (hPa)", labelpad=10)
             colorbar = fig.colorbar(mesh, ax=axes, orientation="horizontal", shrink=.73,
-                                    pad=.05, fraction=.045, aspect=42)
+                                    pad=.05, fraction=.045, aspect=42, extend=extend,
+                                    ticks=np.linspace(-limit, limit, 5))
             colorbar.set_label(jacobian_label, labelpad=7)
-            colorbar.locator = MaxNLocator(nbins=7, symmetric=True)
-            colorbar.update_ticks()
+            if below or above:
+                colorbar.ax.set_title("Values beyond the color limits are saturated", fontsize=12,
+                                      fontweight="normal", color="#667085", pad=8)
             colorbar.outline.set_visible(False)
             fig.savefig(figure_dir / "Jacobian.png", bbox_inches="tight", facecolor="white")
             plt.close(fig)

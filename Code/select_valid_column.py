@@ -72,6 +72,9 @@ output_root = project_dir / "Files" / "Jacobian"
 figure_root = project_dir / "Figure" / "Jacobian"
 comparison_window = (-50.0, 50.0)  # relative longitude, degrees
 observation_contour_interval = 0.1  # K/day; label every second contour.
+# Match the all-date Jacobian scales in construct_radiation_parameterization.py.
+# Native-unit values beyond these limits saturate; use None for the full range.
+jacobian_color_limits = {"Q": 1000., "w": 10.}
 
 
 # ====================================================
@@ -674,8 +677,15 @@ for predictor_name, predictor_file in (("w", w_file), ("Q", humidity_file)):
     # Jacobian matrices: rows are heating levels; columns are predictor levels.
     # Equal-size cells display the discrete regression coefficients without smoothing.
     pressure_labels = [f"{value:g}" for value in pressure_hpa]
-    limit = symmetric_limit(J_LW, J_SW)
+    limit = jacobian_color_limits[predictor_name]
+    if limit is None:
+        limit = symmetric_limit(J_LW, J_SW)
+    if not np.isfinite(limit) or limit <= 0:
+        raise ValueError("Jacobian color limits must be positive and finite, or None.")
     jacobian_norm = TwoSlopeNorm(vmin=-limit, vcenter=0.0, vmax=limit)
+    below = any(np.any(J < -limit) for J in (J_LW, J_SW))
+    above = any(np.any(J > limit) for J in (J_LW, J_SW))
+    extend = "both" if below and above else "min" if below else "max" if above else "neither"
     fig, axes = plt.subplots(1, 2, figsize=(13.8, 7.4), sharey=True, layout="constrained")
 
     for ax, jacobian, title in zip(axes, (J_LW, J_SW), ("(a) Longwave", "(b) Shortwave")):
@@ -690,6 +700,12 @@ for predictor_name, predictor_file in (("w", w_file), ("Q", humidity_file)):
         ax.set_ylim(pressure_hpa.size - 0.5, -0.5)  # 1000 hPa at the bottom
         ax.set_xticks(index, pressure_labels, rotation=55, ha="right", rotation_mode="anchor")
         ax.set_yticks(index, pressure_labels)
+        for tick, pressure in zip(ax.get_xticklabels(), pressure_hpa):
+            if np.isclose(pressure, 500.):
+                tick.set_fontweight("bold")
+        for tick, pressure in zip(ax.get_yticklabels(), pressure_hpa):
+            if np.isclose(pressure, 500.):
+                tick.set_fontweight("bold")
         ax.tick_params(axis="both", which="major", length=0, labelsize=14)
         ax.set_xticks(np.arange(-0.5, pressure_hpa.size, 1), minor=True)
         ax.set_yticks(np.arange(-0.5, pressure_hpa.size, 1), minor=True)
@@ -704,10 +720,12 @@ for predictor_name, predictor_file in (("w", w_file), ("Q", humidity_file)):
 
     axes[0].set_ylabel("Heating-response pressure (hPa)", labelpad=10)
     colorbar = fig.colorbar(mesh, ax=axes, orientation="horizontal", shrink=0.73,
-                            pad=0.05, fraction=0.045, aspect=42)
+                            pad=0.05, fraction=0.045, aspect=42, extend=extend,
+                            ticks=np.linspace(-limit, limit, 5))
     colorbar.set_label(jacobian_label, labelpad=7)
-    colorbar.locator = MaxNLocator(nbins=7, symmetric=True)
-    colorbar.update_ticks()
+    if below or above:
+        colorbar.ax.set_title("Values beyond the color limits are saturated", fontsize=12,
+                              fontweight="normal", color="#667085", pad=8)
     colorbar.outline.set_visible(False)
     save_verification_figure(fig, "Jacobian")
     plt.close(fig)
