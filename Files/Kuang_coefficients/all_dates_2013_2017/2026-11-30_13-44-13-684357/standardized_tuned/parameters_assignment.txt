@@ -1,5 +1,5 @@
 # all_dates_2013_2017: 2026-11-30_13-44-13-684357, standardized_tuned, final fit
-# Daytime coefficients; Q500 input uses model moisture in K.
+# Q500 input uses model moisture in K; heating is in K/day.
 alpha11_LW = 0.0348168333212
 alpha12_LW = -0.0485148087766
 alpha21_LW = 0.0431124674056

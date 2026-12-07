@@ -7,19 +7,19 @@
     "source_jacobians": {
       "w/LW": {
         "path": "/home/b11209013/KW_CloudSat/Files/Jacobian/w/event_selected/k=1~13/Jacob_LW.txt",
-        "sha256": "0c657951c4de7108685123332d9897926c2cb905a76d0f7cad0324cd169c7150"
+        "sha256": "24650f3fe22bbf48789dd7d52fae4e0ed76cc216905151c648b2cec00f56bb0a"
       },
       "w/SW": {
         "path": "/home/b11209013/KW_CloudSat/Files/Jacobian/w/event_selected/k=1~13/Jacob_SW.txt",
-        "sha256": "eaeba6fbfe1f84eb86adb4d301f58683cbf831f6efe068245b4534c67ecf7522"
+        "sha256": "e77dbf270ad91f10a601e08efa36385eb1e5e3636986dcdb02901d9f543a3719"
       },
       "Q/LW": {
         "path": "/home/b11209013/KW_CloudSat/Files/Jacobian/Q/event_selected/k=1~13/Jacob_LW.txt",
-        "sha256": "93d94b9c4e0564281cfcf822a909c7b60e141291d159c8a8a9a1aa0f654497f8"
+        "sha256": "1c9fd15cdb8658b9d232141c639a8491e36711f76e74bded5333f79fa37e5d71"
       },
       "Q/SW": {
         "path": "/home/b11209013/KW_CloudSat/Files/Jacobian/Q/event_selected/k=1~13/Jacob_SW.txt",
-        "sha256": "21c855f0948ea469a9c7ec80501a86c37592ab34413262daee049bfdfb0f608f"
+        "sha256": "7fa9fd12e3b9a1404cd25d626b7ab56a9c1580d1c238741bf196b19e08715827"
       }
     },
     "heat_capacity_J_kg_K": 1004.5,
@@ -34,17 +34,17 @@
     }
   },
   "radiation_parameters": {
-    "alpha11_LW": 0.03220442487277935,
-    "alpha12_LW": -0.03960318345311125,
-    "alpha21_LW": 0.04242618826842476,
-    "alpha22_LW": -0.032111600014259147,
-    "alpha11_SW": 0.009561914777488167,
-    "alpha12_SW": -0.006786726035168817,
-    "alpha21_SW": -0.03317868660295874,
-    "alpha22_SW": 0.03561509537586261,
-    "beta1_LW": 0.848074614837496,
-    "beta2_LW": 2.500227065986784,
-    "beta1_SW": 0.7679154304826944,
-    "beta2_SW": -1.2813900839376602
+    "alpha11_LW": 0.03240350041339811,
+    "alpha12_LW": -0.039506472510405385,
+    "alpha21_LW": 0.042759666848567836,
+    "alpha22_LW": -0.03173602764313148,
+    "alpha11_SW": 0.009767594193213667,
+    "alpha12_SW": -0.006401646327799721,
+    "alpha21_SW": -0.03332287040766274,
+    "alpha22_SW": 0.035577138081101835,
+    "beta1_LW": 0.8484417269711185,
+    "beta2_LW": 7.819568597002078,
+    "beta1_SW": 1.5602850899687062,
+    "beta2_SW": -3.3321100101447243
   }
 }
